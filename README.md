@@ -193,13 +193,13 @@ previous point. `build_model` seeds the initialization by `config.seed`.
 Based on the [training benchmark](#benchmark-training-throughput)
 ([details](docs/benchmarks/training.md)):
 
-| Case | Operator | `weight_mode` |
-| --- | --- | --- |
-| 16 mics, one frequency or `batch_sampling='per_dictionary'` | `CMFDictionary` | either |
-| 16 mics, `batch_sampling='random'` (one dictionary per sample) | `CMFDictionary` | `factored` |
-| 64 mics, one frequency | `CMFDictionary` | `precomputed` |
-| 64 mics, bank, `per_dictionary` | `CMFDictionary` if the dense bank fits (H200), else `CMFPropagation` | `precomputed` / `factored` |
-| 64 mics, bank, `random` | `CMFPropagation` | `factored` |
+| Case | Operator | `weight_mode` SW/LFISTA | `weight_mode` SWR/R |
+| --- | --- | --- | --- |
+| 16 mics, one frequency or `batch_sampling='per_dictionary'` | `CMFDictionary` | either | `factored` or `precomputed` |
+| 16 mics, `batch_sampling='random'` (one dictionary per sample) | `CMFDictionary` | `factored` | `factored` |
+| 64 mics, one frequency | `CMFDictionary` | `precomputed` | `matrix_free` |
+| 64 mics, bank, `per_dictionary` | `CMFDictionary` if the dense bank fits (H200), else `CMFPropagation` | `precomputed` / `factored` | `matrix_free` |
+| 64 mics, bank, `random` | `CMFPropagation` | `factored` | `matrix_free` |
 
 - Keep `compile=True`: at the last stage it is 3.5–14× faster at 16 microphones. It needs Triton
   (compute capability ≥ 7.0); on the HPC's P100 nodes only eager mode runs, use A100, V100S or H200.
@@ -207,6 +207,8 @@ Based on the [training benchmark](#benchmark-training-throughput)
   halves the throughput at 16 microphones.
 - At 64 microphones a dense bank of 205 dictionaries (8.6 GB) fits only on the H200; elsewhere a
   bank falls back to `CMFPropagation`, about 5× slower than a shared dense dictionary.
+- The reduced models default to `matrix_free`, which is best at 64 microphones. At 16 microphones a
+  dense `B` (`factored`/`precomputed`) is 1.2–1.6× faster and as fast as SW/LFISTA.
 
 ## Acoular integration
 
@@ -558,8 +560,9 @@ and 64 microphones with a 51 × 51 grid. Layouts: `shared` (one dictionary), `pe
 V100S, P100 (eager only: no Triton for compute capability 6.0) and H200 NVL.
 
 The tables list the throughput in samples/s at the last stage (`t = T`) of the fastest variant per
-model. Codes: `D` = `CMFDictionary`, `P` = `CMFPropagation`; `f`/`p` = `weight_mode`
-factored/precomputed; `c`/`e` = compiled/eager. Findings, recommendations and the raw tables of every
+model. Codes: `D` = `CMFDictionary`, `P` = `CMFPropagation`; `m`/`f`/`p` = `weight_mode`
+matrix_free/factored/precomputed; `c`/`e` = compiled/eager. The RTX 3090 includes the dense modes of
+the reduced models; the HPC GPUs measured them with `matrix_free` only. Findings, recommendations and the raw tables of every
 case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 
 <details>
@@ -567,14 +570,14 @@ case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 
 | Model | RTX 3090 | A100 40 GB | V100S | P100 (eager) | H200 NVL |
 |---|---:|---:|---:|---:|---:|
-| AdaLFISTASW | 86.6 k Dfc | 63.3 k Dpc | 62.1 k Dpc | 11.8 k Dpe | 234.4 k Dpc |
-| AdaLFISTA | 77.7 k Dfc | 81.3 k Dpc | 58.2 k Dfc | 11.5 k Dpe | 197.8 k Dpc |
-| AdaLFISTASWR | 68.4 k Dc | 36.8 k Pc | 42.8 k Dc | 5.0 k De | 85.3 k Dc |
-| AdaLFISTAR | 51.7 k Dc | 32.8 k Dc | 30.4 k Dc | 3.3 k De | 49.0 k Dc |
-| NA_AdaLFISTASW | 61.6 k Dpc | 41.1 k Dpc | 39.2 k Dpc | 5.9 k Dpe | 86.4 k Dpc |
-| NA_AdaLFISTA | 49.9 k Dfc | 45.4 k Dpc | 36.7 k Dfc | 5.1 k Dfe | 75.4 k Dpc |
-| NA_AdaLFISTASWR | 48.4 k Dc | 35.2 k Dc | 29.8 k Dc | 3.2 k De | 51.6 k Dc |
-| NA_AdaLFISTAR | 33.9 k Dc | 25.4 k Dc | 20.7 k Dc | 2.4 k De | 34.8 k Dc |
+| AdaLFISTASW | 91.6 k Dfc | 63.3 k Dpc | 62.1 k Dpc | 11.8 k Dpe | 234.4 k Dpc |
+| AdaLFISTA | 90.3 k Dpc | 81.3 k Dpc | 58.2 k Dfc | 11.5 k Dpe | 197.8 k Dpc |
+| AdaLFISTASWR | 95.6 k Dfc | 36.8 k Pmc | 42.8 k Dmc | 5.0 k Dme | 85.3 k Dmc |
+| AdaLFISTAR | 77.0 k Dfc | 32.8 k Dmc | 30.4 k Dmc | 3.3 k Dme | 49.0 k Dmc |
+| NA_AdaLFISTASW | 59.2 k Dpc | 41.1 k Dpc | 39.2 k Dpc | 5.9 k Dpe | 86.4 k Dpc |
+| NA_AdaLFISTA | 48.2 k Dpc | 45.4 k Dpc | 36.7 k Dfc | 5.1 k Dfe | 75.4 k Dpc |
+| NA_AdaLFISTASWR | 53.3 k Dfc | 35.2 k Dmc | 29.8 k Dmc | 3.2 k Dme | 51.6 k Dmc |
+| NA_AdaLFISTAR | 49.5 k Dpc | 25.4 k Dmc | 20.7 k Dmc | 2.4 k Dme | 34.8 k Dmc |
 
 </details>
 
@@ -583,14 +586,14 @@ case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 
 | Model | RTX 3090 | A100 40 GB | V100S | P100 (eager) | H200 NVL |
 |---|---:|---:|---:|---:|---:|
-| AdaLFISTASW | 79.7 k Dfc | 81.3 k Dfc | 75.6 k Dpc | 11.1 k Dpe | 197.4 k Dpc |
-| AdaLFISTA | 74.0 k Dfc | 78.3 k Dpc | 62.4 k Dpc | 10.1 k Dpe | 173.4 k Dpc |
-| AdaLFISTASWR | 62.3 k Dc | 37.7 k Pc | 43.8 k Dc | 4.6 k De | 83.2 k Dc |
-| AdaLFISTAR | 45.6 k Dc | 25.1 k Pc | 30.7 k Dc | 3.1 k De | 48.0 k Dc |
-| NA_AdaLFISTASW | 54.5 k Dpc | 39.7 k Dpc | 40.9 k Dpc | 5.5 k Dfe | 81.1 k Dpc |
-| NA_AdaLFISTA | 50.1 k Dpc | 43.8 k Dfc | 37.6 k Dfc | 5.4 k Dpe | 73.9 k Dpc |
-| NA_AdaLFISTASWR | 45.0 k Dc | 30.0 k Dc | 29.5 k Dc | 3.4 k De | 51.1 k Dc |
-| NA_AdaLFISTAR | 34.2 k Dc | 24.9 k Dc | 21.6 k Dc | 2.4 k De | 34.5 k Dc |
+| AdaLFISTASW | 86.8 k Dfc | 81.3 k Dfc | 75.6 k Dpc | 11.1 k Dpe | 197.4 k Dpc |
+| AdaLFISTA | 82.2 k Dfc | 78.3 k Dpc | 62.4 k Dpc | 10.1 k Dpe | 173.4 k Dpc |
+| AdaLFISTASWR | 80.7 k Dfc | 37.7 k Pmc | 43.8 k Dmc | 4.6 k Dme | 83.2 k Dmc |
+| AdaLFISTAR | 76.6 k Dpc | 25.1 k Pmc | 30.7 k Dmc | 3.1 k Dme | 48.0 k Dmc |
+| NA_AdaLFISTASW | 68.8 k Dfc | 39.7 k Dpc | 40.9 k Dpc | 5.5 k Dfe | 81.1 k Dpc |
+| NA_AdaLFISTA | 53.4 k Dfc | 43.8 k Dfc | 37.6 k Dfc | 5.4 k Dpe | 73.9 k Dpc |
+| NA_AdaLFISTASWR | 54.7 k Dfc | 30.0 k Dmc | 29.5 k Dmc | 3.4 k Dme | 51.1 k Dmc |
+| NA_AdaLFISTAR | 45.0 k Dpc | 24.9 k Dmc | 21.6 k Dmc | 2.4 k Dme | 34.5 k Dmc |
 
 </details>
 
@@ -599,14 +602,14 @@ case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 
 | Model | RTX 3090 | A100 40 GB | V100S | P100 (eager) | H200 NVL |
 |---|---:|---:|---:|---:|---:|
-| AdaLFISTASW | 43.7 k Dfc | 50.4 k Dpc | 43.7 k Dfc | 9.4 k Dpe | 114.9 k Dfc |
-| AdaLFISTA | 40.7 k Dfc | 52.1 k Dpc | 41.4 k Dfc | 8.6 k Dfe | 107.8 k Dpc |
-| AdaLFISTASWR | 39.5 k Pc | 32.8 k Pc | 31.0 k Dc | 4.4 k De | 64.7 k Dc |
-| AdaLFISTAR | 32.9 k Pc | 25.1 k Dc | 20.9 k Dc | 3.0 k De | 41.2 k Dc |
-| NA_AdaLFISTASW | 35.4 k Pfc | 36.4 k Dfc | 29.5 k Dfc | 5.5 k Dpe | 60.8 k Dfc |
-| NA_AdaLFISTA | 28.9 k Pfc | 29.8 k Dpc | 25.0 k Dfc | 4.9 k Dfe | 51.9 k Dfc |
-| NA_AdaLFISTASWR | 31.8 k Pc | 28.0 k Dc | 22.2 k Dc | 3.9 k De | 42.5 k Dc |
-| NA_AdaLFISTAR | 24.0 k Pc | 19.2 k Dc | 15.7 k Dc | 2.5 k De | 29.2 k Dc |
+| AdaLFISTASW | 44.8 k Pfc | 50.4 k Dpc | 43.7 k Dfc | 9.4 k Dpe | 114.9 k Dfc |
+| AdaLFISTA | 40.0 k Dfc | 52.1 k Dpc | 41.4 k Dfc | 8.6 k Dfe | 107.8 k Dpc |
+| AdaLFISTASWR | 43.4 k Dfc | 32.8 k Pmc | 31.0 k Dmc | 4.4 k Dme | 64.7 k Dmc |
+| AdaLFISTAR | 41.6 k Pfc | 25.1 k Dmc | 20.9 k Dmc | 3.0 k Dme | 41.2 k Dmc |
+| NA_AdaLFISTASW | 34.3 k Dfc | 36.4 k Dfc | 29.5 k Dfc | 5.5 k Dpe | 60.8 k Dfc |
+| NA_AdaLFISTA | 28.8 k Dfc | 29.8 k Dpc | 25.0 k Dfc | 4.9 k Dfe | 51.9 k Dfc |
+| NA_AdaLFISTASWR | 32.9 k Dfc | 28.0 k Dmc | 22.2 k Dmc | 3.9 k Dme | 42.5 k Dmc |
+| NA_AdaLFISTAR | 27.5 k Pfc | 19.2 k Dmc | 15.7 k Dmc | 2.5 k Dme | 29.2 k Dmc |
 
 </details>
 
@@ -615,14 +618,14 @@ case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 
 | Model | RTX 3090 | A100 40 GB | V100S | P100 (eager) | H200 NVL |
 |---|---:|---:|---:|---:|---:|
-| AdaLFISTASW | 7.0 k Dpc | 6.8 k Dpc | 5.2 k Dpc | 3.0 k Dpe | 16.1 k Dpc |
+| AdaLFISTASW | 7.1 k Dpc | 6.8 k Dpc | 5.2 k Dpc | 3.0 k Dpe | 16.1 k Dpc |
 | AdaLFISTA | 5.8 k Dpc | 5.5 k Dpc | 4.3 k Dpc | 2.4 k Dpe | 12.9 k Dpc |
-| AdaLFISTASWR | 8.8 k Dc | 9.3 k Dc | 6.9 k Dc | 2.4 k De | 19.8 k Dc |
-| AdaLFISTAR | 6.6 k Dc | 7.4 k Dc | 5.2 k Dc | 1.5 k De | 14.4 k Dc |
+| AdaLFISTASWR | 8.9 k Dmc | 9.3 k Dmc | 6.9 k Dmc | 2.4 k Dme | 19.8 k Dmc |
+| AdaLFISTAR | 6.6 k Dmc | 7.4 k Dmc | 5.2 k Dmc | 1.5 k Dme | 14.4 k Dmc |
 | NA_AdaLFISTASW | 6.7 k Dpc | 6.4 k Dpc | 4.9 k Dpc | 2.7 k Dpe | 14.3 k Dpc |
 | NA_AdaLFISTA | 4.6 k Dpc | 4.4 k Dpc | 3.4 k Dpc | 1.9 k Dpe | 9.9 k Dpc |
-| NA_AdaLFISTASWR | 8.2 k Dc | 8.6 k Dc | 6.4 k Dc | 2.2 k De | 16.9 k Dc |
-| NA_AdaLFISTAR | 5.6 k Dc | 6.1 k Dc | 4.4 k Dc | 1.3 k De | 11.6 k Dc |
+| NA_AdaLFISTASWR | 8.4 k Dmc | 8.6 k Dmc | 6.4 k Dmc | 2.2 k Dme | 16.9 k Dmc |
+| NA_AdaLFISTAR | 5.7 k Dmc | 6.1 k Dmc | 4.4 k Dmc | 1.3 k Dme | 11.6 k Dmc |
 
 </details>
 
@@ -633,12 +636,12 @@ case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 |---|---:|---:|---:|---:|---:|
 | AdaLFISTASW | 1.5 k Pfc | 1.7 k Pfc | 1.2 k Pfc | 0.6 k Pfe | 16.0 k Dpc |
 | AdaLFISTA | 1.3 k Pfc | 1.5 k Pfc | 1.0 k Pfc | 0.5 k Pfe | 12.9 k Dpc |
-| AdaLFISTASWR | 1.7 k Pc | 2.0 k Pc | 1.4 k Pc | 0.6 k Pe | 19.6 k Dc |
-| AdaLFISTAR | 1.5 k Pc | 1.8 k Pc | 1.3 k Pc | 0.5 k Pe | 14.2 k Dc |
+| AdaLFISTASWR | 1.7 k Pmc | 2.0 k Pmc | 1.4 k Pmc | 0.6 k Pme | 19.6 k Dmc |
+| AdaLFISTAR | 1.5 k Pmc | 1.8 k Pmc | 1.3 k Pmc | 0.5 k Pme | 14.2 k Dmc |
 | NA_AdaLFISTASW | 1.5 k Pfc | 1.8 k Pfc | 1.2 k Pfc | 0.6 k Pfe | 14.2 k Dpc |
 | NA_AdaLFISTA | 1.1 k Pfc | 1.2 k Pfc | 0.9 k Pfc | 0.4 k Pfe | 9.8 k Dpc |
-| NA_AdaLFISTASWR | 1.7 k Pc | 2.0 k Pc | 1.4 k Pc | 0.6 k Pe | 16.7 k Dc |
-| NA_AdaLFISTAR | 1.3 k Pc | 1.5 k Pc | 1.0 k Pc | 0.4 k Pe | 11.5 k Dc |
+| NA_AdaLFISTASWR | 1.7 k Pmc | 2.0 k Pmc | 1.4 k Pmc | 0.6 k Pme | 16.7 k Dmc |
+| NA_AdaLFISTAR | 1.3 k Pmc | 1.5 k Pmc | 1.0 k Pmc | 0.4 k Pme | 11.5 k Dmc |
 
 </details>
 
@@ -649,12 +652,12 @@ case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 |---|---:|---:|---:|---:|---:|
 | AdaLFISTASW | 1.3 k Pfc | 1.5 k Pfc | 1.1 k Pfc | 0.5 k Pfe | 4.1 k Pfc |
 | AdaLFISTA | 1.2 k Pfc | 1.3 k Pfc | 0.9 k Pfc | 0.4 k Pfe | 3.4 k Pfc |
-| AdaLFISTASWR | 1.5 k Pc | 1.7 k Pc | 1.2 k Pc | 0.5 k Pe | 4.5 k Pc |
-| AdaLFISTAR | 1.3 k Pc | 1.6 k Pc | 1.1 k Pc | 0.4 k Pe | 4.0 k Pc |
+| AdaLFISTASWR | 1.5 k Pmc | 1.7 k Pmc | 1.2 k Pmc | 0.5 k Pme | 4.5 k Pmc |
+| AdaLFISTAR | 1.3 k Pmc | 1.6 k Pmc | 1.1 k Pmc | 0.4 k Pme | 4.0 k Pmc |
 | NA_AdaLFISTASW | 1.3 k Pfc | 1.5 k Pfc | 1.1 k Pfc | 0.5 k Pfe | 4.0 k Pfc |
 | NA_AdaLFISTA | 1.0 k Pfc | 1.1 k Pfc | 0.8 k Pfc | 0.3 k Pfe | 2.8 k Pfc |
-| NA_AdaLFISTASWR | 1.4 k Pc | 1.7 k Pc | 1.1 k Pc | 0.5 k Pe | 4.4 k Pc |
-| NA_AdaLFISTAR | 1.1 k Pc | 1.3 k Pc | 0.9 k Pc | 0.3 k Pe | 3.2 k Pc |
+| NA_AdaLFISTASWR | 1.4 k Pmc | 1.7 k Pmc | 1.1 k Pmc | 0.5 k Pme | 4.4 k Pmc |
+| NA_AdaLFISTAR | 1.1 k Pmc | 1.3 k Pmc | 0.9 k Pmc | 0.3 k Pme | 3.2 k Pmc |
 
 </details>
 
