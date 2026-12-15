@@ -32,8 +32,9 @@ Solvers and callbacks are not reentrant.
 | `_ReducedSingleWeight` (`Br`) | `AdaLFISTASWR` | `NA_AdaLFISTASWR` |
 | `_ReducedTwoWeights` (`Br1`, `Br2`) | `AdaLFISTAR` | `NA_AdaLFISTAR` |
 
-- Weight bases subclass FISTA and implement `_prepare_update(y, x0, operator)` →
-  `(y, x0, gradient, residual_gradient, callback_metadata)`.
+- Weight bases subclass FISTA and implement `_prepare_update(y, x0, operator, *, with_proxy=False)` →
+  `(y, x0, gradient, controller_step, callback_metadata)`. Only NA requests `controller_step`,
+  which returns `(residual, direction, proxy)` at the current extrapolated point `z`.
 - Mixins own `forward`: `LearnedParams` runs `_iterate_accelerated` with per-layer
   `softplus(_gamma)`, `softplus(_theta)`; `NeuralAugmentation` runs its own loop with local
   LSTM state ([0008](adr/0008-neural-augmentation-mixins.md)). New step-parameter kinds are
@@ -41,6 +42,11 @@ Solvers and callbacks are not reentrant.
 - Directions: SW/SWR `W.T (y - A z) / m` with `W = B A`; LFISTA/R `(M.T y - R.T R z) / m`
   with `R = B1 A`, `M = B2 A` ([0006](adr/0006-two-matrix-ada-lfista.md)). SWR/R use the congruence
   `B v = hvec(Br hvec*(v) Br^H)`. Subsets restrict the weights via `operator.rows` / `operator.mics`.
+- NA features are `||q||_1 / m` and `||proxy||_1` with `q = y - A z` and the raw proxy
+  `W.T q` (SW/SWR) or `R.T (B1 q)` (LFISTA/R), using the active weights. In the reduced
+  variants, each weight application preserves the projection onto the active CSM coordinates.
+  The proxy is not the forward direction. Older NA checkpoints store controller parameters
+  and normalizers for the previous direction-norm feature; numerical replay is not guaranteed.
 - `weight_mode='precomputed'` (SW, LFISTA) forms the dense product once per solve. The default
   `'factored'` works with every operator; `'precomputed'` pays off for one dense operator per
   batch with many rows (about 25 % at 64 microphones) and loses for per-problem operators.

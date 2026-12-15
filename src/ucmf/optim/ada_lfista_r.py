@@ -11,7 +11,12 @@ learned complex ``c x c`` matrices ``Br1`` (recurrence ``R``) and ``Br2``
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_propagation_weight_operator, validate_cmf_operator
+from .weights import (
+    _make_propagation_weight_operators,
+    _make_two_weight_update,
+    make_propagation_weight_operator,
+    validate_cmf_operator,
+)
 
 import torch
 from torch import nn
@@ -33,28 +38,22 @@ class _ReducedTwoWeights(FISTA):
         self.Br2_re = nn.Parameter(torch.eye(num_mics))
         self.Br2_im = nn.Parameter(torch.zeros(num_mics, num_mics))
 
-    def _prepare_update(self, y, x0, operator):
+    def _prepare_update(self, y, x0, operator, *, with_proxy=False):
         """Check CMF coordinates, detach the operator and bind the two-weight direction.
 
         For a microphone subset, align ``y`` with ``operator.rows``.
         """
         validate_cmf_operator(operator, self.num_mics, self.r_diag)
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
-        recurrent_operator = make_propagation_weight_operator(operator, self.Br1_re, self.Br1_im, self.weight_mode)
+        recurrent_operator, recurrent_weight = _make_propagation_weight_operators(
+            operator, self.Br1_re, self.Br1_im, self.weight_mode, with_auxiliary=with_proxy,
+        )
         weight_operator = make_propagation_weight_operator(operator, self.Br2_re, self.Br2_im, self.weight_mode)
-        measurement_term = weight_operator.adjoint(y)
-        m = float(y.shape[1])
-
-        def gradient(x):
-            feedback = recurrent_operator.adjoint(recurrent_operator.forward(x))
-            return (measurement_term - feedback) / m
-
-        def residual_gradient(x):
-            # The residual is only needed as a controller feature: one extra forward per call.
-            return y - operator.forward(x), gradient(x)
-
+        gradient, controller_step = _make_two_weight_update(
+            y, operator, recurrent_operator, weight_operator, recurrent_weight,
+        )
         callback_metadata = {'A': operator, 'W': weight_operator, 'W_recurrent': recurrent_operator, 'y': y}
-        return y, x0, gradient, residual_gradient, callback_metadata
+        return y, x0, gradient, controller_step, callback_metadata
 
 
 class AdaLFISTAR(LearnedParams, _ReducedTwoWeights):
@@ -93,7 +92,7 @@ class NA_AdaLFISTAR(NeuralAugmentation, _ReducedTwoWeights):
     """NA-Ada-LFISTA-R: trainable ``Br1_*`` and ``Br2_*``; an LSTM predicts the step parameters.
 
     Same update direction as :class:`AdaLFISTAR`, but the step size and threshold
-    are predicted per sample and iteration from the residual and direction norms,
+    are predicted per sample and iteration from the residual and residual proxy norms,
     see :class:`~ucmf.optim.neural_augmentation.NeuralAugmentation`. Any ``t >= 0``
     is allowed. Call ``init_normalizers`` once before solving. All arguments are
     keyword-only.

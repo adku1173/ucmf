@@ -15,7 +15,7 @@ from ucmf.optim.operator import CMFDictionary, CMFPropagation, HermitianVectoriz
 from ucmf.optim.utils import softplus_inverse
 
 from cases.problems import NUM_MICS
-from helpers import model_step_params
+from helpers import model_step_params, reference_iterates
 
 import torch
 from pytest_cases import case
@@ -43,7 +43,7 @@ ModelSpec = make_dataclass(
     'ModelSpec',
     [
         'make_model', 'model_kwargs', 'solve', 'dense_weights', 'step_params', 'accelerated',
-        'state_names', 'init_weights',
+        'state_names', 'init_weights', 'residual_proxy',
     ],
     frozen=True,
     namespace={'__doc__': """How to build, run, and densely reproduce one model.
@@ -58,8 +58,18 @@ ModelSpec = make_dataclass(
       ``helpers.reference_iterates``; ``accelerated`` selects FISTA momentum.
     - ``state_names`` are the expected ``state_dict`` keys; ``init_weights`` the
       constructor arguments for initial auxiliary weights.
+    - ``residual_proxy(model, operator)`` binds the NA residual proxy, or returns ``None`` for non-NA.
     """},
 )
+
+
+def model_reference_iterates(spec, model, operator, y, x0, t=T, *, nonnegative=False, x_shift=0.0):
+    """All ``t`` iterates of the independent dense reference for ``model``."""
+    return reference_iterates(
+        *spec.dense_weights(model, operator), dense_matrix(operator), y, x0, t,
+        spec.step_params(model, y.shape[0]), residual_proxy=spec.residual_proxy(model, operator),
+        nonnegative=nonnegative, accelerated=spec.accelerated, x_shift=x_shift,
+    )
 
 
 def build_model(spec, r_diag=False, *, nonnegative=False, **kwargs):
@@ -115,8 +125,8 @@ def restrict(B, rows):
 
 def congruence_weight(Br_re, Br_im, num_mics, r_diag):
     """Dense ``B`` with ``B v = hvec(Br hvec*(v) Br^H)`` on the full CMF basis."""
-    hvec = HermitianVectorization(num_mics, r_diag=r_diag)
-    basis = torch.eye(hvec.num_measurements, dtype=Br_re.dtype)
+    hvec = HermitianVectorization(num_mics, r_diag=r_diag, device=Br_re.device)
+    basis = torch.eye(hvec.num_measurements, dtype=Br_re.dtype, device=Br_re.device)
     Br = torch.complex(Br_re, Br_im)
     weighted = Br @ torch.complex(*hvec.adjoint(basis)) @ Br.mH
     return hvec(weighted.real, weighted.imag).mT
@@ -156,6 +166,40 @@ def r_weights(model, operator):
     return M, R, R
 
 
+def no_residual_proxy(model, operator):
+    return None
+
+
+def _bind_residual_proxy(operator, B, *, two_weights=False):
+    """Apply the dense oracle on active rows, independently of any measurement-branch weight."""
+    B = restrict(B, operator.rows)
+    W = B @ dense_matrix(operator)
+
+    def residual_proxy(residual):
+        q = residual.unsqueeze(-1)
+        return (W.mT @ (B @ q if two_weights else q)).squeeze(-1)
+
+    return residual_proxy
+
+
+def sw_residual_proxy(model, operator):
+    return _bind_residual_proxy(operator, model.B)
+
+
+def lfista_residual_proxy(model, operator):
+    return _bind_residual_proxy(operator, model.B1, two_weights=True)
+
+
+def swr_residual_proxy(model, operator):
+    B = congruence_weight(model.Br_re, model.Br_im, model.num_mics, model.r_diag)
+    return _bind_residual_proxy(operator, B)
+
+
+def r_residual_proxy(model, operator):
+    B1 = congruence_weight(model.Br1_re, model.Br1_im, model.num_mics, model.r_diag)
+    return _bind_residual_proxy(operator, B1, two_weights=True)
+
+
 def dense_size(num_mics, r_diag):
     return {'num_measurements': num_mics * (num_mics - int(r_diag))}
 
@@ -170,14 +214,15 @@ def classical_spec(model_type, accelerated):
         model_kwargs={},
         solve=lambda model, y, operator, x0=None, t=T: model(y, x0=x0, t=t, operator=operator, lam=LAM, gamma=GAMMA),
         dense_weights=classical_weights,
-        step_params=lambda model, batch_size: (0, lambda residual, direction, k: (GAMMA, LAM * GAMMA, k + 1)),
+        step_params=lambda model, batch_size: (0, lambda residual, proxy, k: (GAMMA, LAM * GAMMA, k + 1)),
         accelerated=accelerated,
         state_names=[],
         init_weights=(),
+        residual_proxy=no_residual_proxy,
     )
 
 
-def unfolded_spec(model_type, size, dense_weights, weight_names, init_weights=()):
+def unfolded_spec(model_type, size, dense_weights, weight_names, init_weights=(), *, residual_proxy=no_residual_proxy):
     if issubclass(model_type, NeuralAugmentation):
         step_kwargs, step_names = {'lstm_dim': LSTM_DIM}, CONTROLLER_STATE
     else:
@@ -191,6 +236,7 @@ def unfolded_spec(model_type, size, dense_weights, weight_names, init_weights=()
         accelerated=True,
         state_names=[*weight_names, *step_names],
         init_weights=init_weights,
+        residual_proxy=residual_proxy,
     )
 
 
@@ -221,16 +267,23 @@ class ModelCases:
 
     @case(tags=('unfolded', 'na', 'dense', 'weight_mode'))
     def case_na_sw(self):
-        return unfolded_spec(NA_AdaLFISTASW, dense_size, sw_weights, ['B'], ('B',))
+        return unfolded_spec(NA_AdaLFISTASW, dense_size, sw_weights, ['B'], ('B',), residual_proxy=sw_residual_proxy)
 
     @case(tags=('unfolded', 'na', 'dense', 'weight_mode', 'two_weights'))
     def case_na_lfista(self):
-        return unfolded_spec(NA_AdaLFISTA, dense_size, lfista_weights, ['B1', 'B2'], ('B1', 'B2'))
+        return unfolded_spec(
+            NA_AdaLFISTA, dense_size, lfista_weights, ['B1', 'B2'], ('B1', 'B2'), residual_proxy=lfista_residual_proxy,
+        )
 
     @case(tags=('unfolded', 'na', 'cmf_only', 'weight_mode', 'matrix_free'))
     def case_na_swr(self):
-        return unfolded_spec(NA_AdaLFISTASWR, reduced_size, swr_weights, ['Br_re', 'Br_im'])
+        return unfolded_spec(
+            NA_AdaLFISTASWR, reduced_size, swr_weights, ['Br_re', 'Br_im'], residual_proxy=swr_residual_proxy,
+        )
 
     @case(tags=('unfolded', 'na', 'cmf_only', 'weight_mode', 'matrix_free', 'two_weights'))
     def case_na_r(self):
-        return unfolded_spec(NA_AdaLFISTAR, reduced_size, r_weights, ['Br1_re', 'Br1_im', 'Br2_re', 'Br2_im'])
+        return unfolded_spec(
+            NA_AdaLFISTAR, reduced_size, r_weights, ['Br1_re', 'Br1_im', 'Br2_re', 'Br2_im'],
+            residual_proxy=r_residual_proxy,
+        )

@@ -1,9 +1,10 @@
 """Neural augmentation: an LSTM predicts per-sample step sizes and thresholds.
 
 Adapted from NA-ALISTA (Behrens et al.) as in FA2026. In every iteration, the
-controller sees the normalized L1 norms of the residual ``y - A z`` (divided
-by ``m``) and of the update direction, and predicts ``gamma_k`` and the
-applied threshold ``theta_k`` for each sample.
+controller standardizes ``||q||_1 / m`` and ``||proxy||_1`` for the residual
+``q = y - A z``. The raw proxy is ``(B_active A).T @ q`` for SW/SWR and
+``(B1_active A).T @ (B1_active @ q)`` for LFISTA/R. The controller predicts
+``gamma_k`` and the applied threshold ``theta_k`` for each sample.
 """
 
 from .utils import softplus_inverse
@@ -35,21 +36,21 @@ class _StepParamLSTM(nn.Module):
         self.register_buffer('feature_std', torch.full((2,), float('nan')))
 
     @staticmethod
-    def features(residual, direction):
-        """Per-sample ``(||residual||_1 / m, ||direction||_1)`` with shape ``(B, 2)``."""
+    def features(residual, proxy):
+        """Per-sample ``(||residual||_1 / m, ||proxy||_1)`` with shape ``(B, 2)``."""
         residual_norm = torch.linalg.vector_norm(residual, ord=1, dim=1) / residual.shape[1]
-        return torch.stack((residual_norm, torch.linalg.vector_norm(direction, ord=1, dim=1)), dim=1)
+        return torch.stack((residual_norm, torch.linalg.vector_norm(proxy, ord=1, dim=1)), dim=1)
 
     def initial_state(self, batch_size):
         """Return the learned initial ``(hidden, cell)`` for ``batch_size`` samples."""
         return self.hidden_init.expand(batch_size, -1), self.cell_init.expand(batch_size, -1)
 
-    def forward(self, residual, direction, hidden, cell):
+    def forward(self, residual, proxy, hidden, cell):
         """Advance the LSTM by one iteration.
 
         Returns ``gamma`` and ``theta`` of shape ``(B, 1)`` and the new ``hidden`` and ``cell``.
         """
-        features = (self.features(residual, direction) - self.feature_mean) / self.feature_std.clamp_min(1e-6)
+        features = (self.features(residual, proxy) - self.feature_mean) / self.feature_std.clamp_min(1e-6)
         hidden, cell = self.lstm(features, (hidden, cell))
         params = F.softplus(self.linear(torch.relu(self.lll(cell))))
         return params[:, :1], params[:, 1:], hidden, cell
@@ -58,8 +59,8 @@ class _StepParamLSTM(nn.Module):
 class NeuralAugmentation:
     """Mixin predicting the step size and threshold of every iteration with an LSTM.
 
-    Combine with a weight base whose ``_prepare_update`` provides
-    ``residual_gradient(z) -> (y - A z, direction)``. The controller is not tied
+    Combine with a weight base whose ``_prepare_update(..., with_proxy=True)``
+    provides ``controller_step(z) -> (y - A z, direction, proxy)``. The controller is not tied
     to a fixed depth, so any ``t >= 0`` is allowed. Call :meth:`init_normalizers`
     once before solving; until then the outputs are NaN. All arguments are
     keyword-only. The operator must have unit column norms (unchecked
@@ -102,8 +103,9 @@ class NeuralAugmentation:
         x0 : Tensor, optional
             Point of the first iteration, shape ``(B, n)`` or ``(n,)``; zeros if omitted.
         """
-        y, x0, _, residual_gradient, _ = self._prepare_update(y, x0, operator)
-        features = self.controller.features(*residual_gradient(x0))
+        _, x0, _, controller_step, _ = self._prepare_update(y, x0, operator, with_proxy=True)
+        residual, _, proxy = controller_step(x0)
+        features = self.controller.features(residual, proxy)
         self.controller.feature_mean.copy_(features.mean(dim=0))
         self.controller.feature_std.copy_(features.std(dim=0, unbiased=False))
 
@@ -132,7 +134,7 @@ class NeuralAugmentation:
         """
         if t < 0:
             raise ValueError('t must be non-negative.')
-        y, x0, _, residual_gradient, callback_metadata = self._prepare_update(y, x0, operator)
+        y, x0, _, controller_step, callback_metadata = self._prepare_update(y, x0, operator, with_proxy=True)
         shrink_func = self.get_shrink_func()
         x = x0.clone()
         z = x0.clone()
@@ -143,8 +145,8 @@ class NeuralAugmentation:
         for k in range(t):
             if not self._on_iteration_begin(k, x):
                 break
-            residual, direction = residual_gradient(z)
-            gamma_k, theta_k, hidden, cell = self.controller(residual, direction, hidden, cell)
+            residual, direction, proxy = controller_step(z)
+            gamma_k, theta_k, hidden, cell = self.controller(residual, proxy, hidden, cell)
             x_next = shrink_func(z + gamma_k * direction, theta_k)
             tk, z_next = self._nesterov_momentum(tk, x, x_next)
             x = self._keep_inactive(k, active_iterations, x_next, x)

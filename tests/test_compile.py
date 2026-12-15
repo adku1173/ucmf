@@ -5,7 +5,7 @@ from ucmf.optim import IterationCallback, compile_unrolled
 from ucmf.optim.compile import all_iterates
 from ucmf.optim.operator import CMFPropagation, MatrixMult
 
-from cases.models import ModelCases, T, build_model, perturb_weights
+from cases.models import ModelCases, T, build_model, model_reference_iterates, perturb_weights
 from cases.problems import NUM_MICS, NUM_SOURCES
 
 import pytest
@@ -44,10 +44,14 @@ def test_compiled_model_matches_eager_with_changing_mic_subsets(spec, device, dt
         H = torch.randn(2, NUM_MICS, NUM_SOURCES, dtype=complex_dtype, generator=rng).to(device)
         operator = CMFPropagation(H, r_diag=True).select_mics(torch.tensor(mics, device=device))
         y = y_full.gather(1, operator.rows)
+        with torch.no_grad():
+            x0 = y.new_zeros((y.shape[0], NUM_SOURCES))
+            dense_expected = model_reference_iterates(spec, model, operator, y, x0)
         for t in range(1, T + 1):
             actual = compiled(y, t, operator=operator)
             expected = torch.stack([model(y, operator=operator, t=s) for s in range(1, t + 1)])
             torch.testing.assert_close(actual, expected, rtol=tol[0], atol=tol[1])
+            torch.testing.assert_close(actual, dense_expected[:t], rtol=tol[0], atol=tol[1])
 
             got = torch.autograd.grad(actual.square().sum(), params)
             want = torch.autograd.grad(expected.square().sum(), params)

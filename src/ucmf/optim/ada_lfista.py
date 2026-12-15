@@ -16,7 +16,7 @@ unconstrained ``_gamma`` / ``_theta``; ``lam`` and ``gamma`` are no inputs.
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_weight_operator
+from .weights import _make_two_weight_update, _make_weight_operators, make_weight_operator
 
 import torch
 from torch import nn
@@ -45,25 +45,18 @@ class _TwoWeights(FISTA):
             raise ValueError(f'{name} must have shape {expected_shape}, got {tuple(B_tensor.shape)}.')
         return B_tensor
 
-    def _prepare_update(self, y, x0, operator):
+    def _prepare_update(self, y, x0, operator, *, with_proxy=False):
         """Detach the operator and bind the two-matrix update direction for one solve."""
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
-        recurrent_operator = make_weight_operator(operator, self.B1, self.weight_mode)
+        recurrent_operator, recurrent_weight = _make_weight_operators(
+            operator, self.B1, self.weight_mode, with_auxiliary=with_proxy,
+        )
         weight_operator = make_weight_operator(operator, self.B2)
-        # M.T @ y does not depend on the iteration; no need to form M.
-        measurement_term = weight_operator.adjoint(y)
-        m = float(y.shape[1])
-
-        def gradient(x):
-            feedback = recurrent_operator.adjoint(recurrent_operator.forward(x))
-            return (measurement_term - feedback) / m
-
-        def residual_gradient(x):
-            # The residual is only needed as a controller feature: one extra forward per call.
-            return y - operator.forward(x), gradient(x)
-
+        gradient, controller_step = _make_two_weight_update(
+            y, operator, recurrent_operator, weight_operator, recurrent_weight,
+        )
         callback_metadata = {'A': operator, 'W': weight_operator, 'W_recurrent': recurrent_operator, 'y': y}
-        return y, x0, gradient, residual_gradient, callback_metadata
+        return y, x0, gradient, controller_step, callback_metadata
 
 
 class AdaLFISTA(LearnedParams, _TwoWeights):
@@ -102,7 +95,7 @@ class NA_AdaLFISTA(NeuralAugmentation, _TwoWeights):
     """NA-Ada-LFISTA: trainable ``B1`` and ``B2``; an LSTM predicts the step size and threshold.
 
     Same update direction as :class:`AdaLFISTA`, but the step size and threshold
-    are predicted per sample and iteration from the residual and direction norms,
+    are predicted per sample and iteration from the residual and residual proxy norms,
     see :class:`~ucmf.optim.neural_augmentation.NeuralAugmentation`. Any ``t >= 0``
     is allowed. Call ``init_normalizers`` once before solving. All arguments are
     keyword-only.

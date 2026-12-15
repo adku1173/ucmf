@@ -39,7 +39,7 @@ class _ReducedSingleWeight(FISTA):
         self.Br_re = nn.Parameter(torch.eye(num_mics))
         self.Br_im = nn.Parameter(torch.zeros(num_mics, num_mics))
 
-    def _prepare_update(self, y, x0, operator):
+    def _prepare_update(self, y, x0, operator, *, with_proxy=False):
         """Check CMF coordinates, detach the operator and bind the weighted direction.
 
         For a microphone subset, ``operator.mics`` must index the full array
@@ -49,8 +49,8 @@ class _ReducedSingleWeight(FISTA):
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
         weight_operator = make_propagation_weight_operator(operator, self.Br_re, self.Br_im, self.weight_mode)
         gradient = self._make_gradient(y, operator, weight_operator)
-        residual_gradient = self._make_residual_gradient(y, operator, weight_operator)
-        return y, x0, gradient, residual_gradient, {'A': operator, 'W': weight_operator, 'y': y}
+        controller_step = self._make_single_weight_controller_step(y, operator, weight_operator) if with_proxy else None
+        return y, x0, gradient, controller_step, {'A': operator, 'W': weight_operator, 'y': y}
 
 
 class AdaLFISTASWR(LearnedParams, _ReducedSingleWeight):
@@ -85,7 +85,7 @@ class NA_AdaLFISTASWR(NeuralAugmentation, _ReducedSingleWeight):
     """NA-Ada-LFISTA-SWR: trainable ``Br_re`` and ``Br_im``; an LSTM predicts the step parameters.
 
     Same update direction as :class:`AdaLFISTASWR`, but the step size and threshold
-    are predicted per sample and iteration from the residual and direction norms,
+    are predicted per sample and iteration from the residual and residual proxy norms,
     see :class:`~ucmf.optim.neural_augmentation.NeuralAugmentation`. Any ``t >= 0``
     is allowed. Call ``init_normalizers`` once before solving. All arguments are
     keyword-only.

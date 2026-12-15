@@ -4,9 +4,17 @@ from ucmf import FISTA
 from ucmf.optim import IntermediateOutputCollector, IterationCallback
 from ucmf.optim.operator import CMFPropagation, MatrixMult
 
-from cases.models import ModelCases, T, build_model, dense_matrix, perturb_weights, set_constant_step_params
+from cases.models import (
+    ModelCases,
+    T,
+    build_model,
+    dense_matrix,
+    model_reference_iterates,
+    perturb_weights,
+    set_constant_step_params,
+)
 from cases.problems import NUM_MICS, NUM_SOURCES, ProblemCases, cmf_problem
-from helpers import MustNotRun, StopAt, assert_operator_matches, operator_source, r_diag_of, reference_iterates
+from helpers import MustNotRun, StopAt, assert_operator_matches, operator_source, r_diag_of
 
 import pytest
 import torch
@@ -17,21 +25,13 @@ SPEC = 'spec'
 PROBLEM = 'operator, y, x0'
 
 
-def reference(spec, model, operator, y, x0, nonnegative=False, x_shift=0.0):
-    """All ``T`` iterates of the independent dense reference for ``model``."""
-    return reference_iterates(
-        *spec.dense_weights(model, operator), dense_matrix(operator), y, x0, T,
-        spec.step_params(model, y.shape[0]), nonnegative=nonnegative, accelerated=spec.accelerated, x_shift=x_shift,
-    )
-
-
 def assert_iterates_match_reference(spec, operator, y, x0, nonnegative):
     model = perturb_weights(build_model(spec, r_diag_of(operator), nonnegative=nonnegative))
     collector = IntermediateOutputCollector()
     model.callbacks = [collector]
     with torch.no_grad():
         spec.solve(model, y, operator, x0)
-        expected = reference(spec, model, operator, y, x0, nonnegative)
+        expected = model_reference_iterates(spec, model, operator, y, x0, nonnegative=nonnegative)
     torch.testing.assert_close(torch.stack(collector.intermediates), expected)
 
 
@@ -45,7 +45,7 @@ def assert_gradients_match_reference(spec, operator, y, x0):
         actual.square().sum(), (*variables, operator_source(operator)), allow_unused=True
     )
     assert source_grad is None
-    expected = reference(spec, model, operator, y, x0)[-1]
+    expected = model_reference_iterates(spec, model, operator, y, x0)[-1]
     expected_grads = torch.autograd.grad(expected.square().sum(), variables)
     for actual_grad, expected_grad in zip(actual_grads, expected_grads, strict=True):
         torch.testing.assert_close(actual_grad, expected_grad)
@@ -300,7 +300,7 @@ def test_begin_callbacks_can_adjust_iterates(spec):
     model.callbacks = [Shift()]
     with torch.no_grad():
         actual = spec.solve(model, y, operator, x0)
-        expected = reference(spec, model, operator, y, x0, x_shift=0.05)[-1]
+        expected = model_reference_iterates(spec, model, operator, y, x0, x_shift=0.05)[-1]
     torch.testing.assert_close(actual, expected)
 
 

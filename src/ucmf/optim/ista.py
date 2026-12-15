@@ -100,15 +100,16 @@ class ISTA(nn.Module):
 
         return gradient
 
-    def _make_residual_gradient(self, y, operator, weight_operator):
-        """Like ``_make_gradient``, but also return the residual ``y - A x`` the direction uses."""
+    def _make_single_weight_controller_step(self, y, operator, weight_operator):
+        """Reuse the raw residual proxy for the scaled direction in single-weight NA steps."""
         m = float(y.shape[1])
 
-        def residual_gradient(x):
-            residual = y - operator.forward(x)
-            return residual, weight_operator.adjoint(residual) / m
+        def controller_step(z):
+            residual = y - operator.forward(z)
+            proxy = weight_operator.adjoint(residual)
+            return residual, proxy / m, proxy
 
-        return residual_gradient
+        return controller_step
 
     def get_shrink_func(self):
         """Return the shrinkage function for the configured constraint.
