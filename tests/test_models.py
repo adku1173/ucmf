@@ -87,25 +87,15 @@ def test_identity_weights_reproduce_fista(spec, operator, y, x0, nonnegative):
 
 @parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='cmf')
 @parametrize_with_cases(SPEC, cases=ModelCases)
-def test_callbacks_receive_physical_and_effective_operator(spec, operator, y, x0, recorder):
+def test_callbacks_receive_operator_and_measurements(spec, operator, y, x0, recorder):
     model = perturb_weights(build_model(spec, r_diag_of(operator)))
     model.callbacks = [recorder]
     with torch.no_grad():
         spec.solve(model, y, operator, x0)
-        M, _, _ = spec.dense_weights(model, operator)
-        assert_operator_matches(recorder.end_kwargs[-1]['A'], dense_matrix(operator), x0, y)
-        assert_operator_matches(recorder.end_kwargs[-1]['W'], M, x0, y)
-
-
-@parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='cmf')
-@parametrize_with_cases(SPEC, cases=ModelCases, has_tag='two_weights')
-def test_callbacks_receive_recurrent_operator(spec, operator, y, x0, recorder):
-    model = perturb_weights(build_model(spec, r_diag_of(operator)))
-    model.callbacks = [recorder]
-    with torch.no_grad():
-        spec.solve(model, y, operator, x0)
-        _, P, _ = spec.dense_weights(model, operator)
-        assert_operator_matches(recorder.end_kwargs[-1]['W_recurrent'], P, x0, y)
+    metadata = recorder.end_kwargs[-1]
+    assert set(metadata) == {'A', 'y', 'gamma', 'theta'}
+    assert_operator_matches(metadata['A'], dense_matrix(operator), x0, y)
+    torch.testing.assert_close(metadata['y'], y)
 
 
 @parametrize_with_cases(SPEC, cases=ModelCases, has_tag='learned')

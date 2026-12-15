@@ -30,6 +30,12 @@ from .utils import (
 
 import torch
 
+# NA feature statistics from a random subset: stored data may be ordered (ucmf_data's load_band
+# groups the rows by frequency). On the exp000/exp001 training data of ucmf_training (1M samples
+# each), 16384 random samples deviate from the full-set mean by at most 0.6 % and from the std
+# by at most 1.8 % (median over 20 draws: 0.2 % / 0.5 %), see issue #7.
+NORMALIZER_SAMPLES = 16384
+
 
 def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train=None, index_val=None):
     """Train an unfolded solver incrementally over stages ``t = 1..config.stages``.
@@ -49,6 +55,10 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
     (including ``val_nmse``). The existing syncs ``loss.item()`` and the validation's
     ``.item()`` bound both; compilation shows up in the first ``train_seconds`` (training
     graph) and the first ``val_seconds`` (no-grad graph).
+
+    NA models set their feature normalization once before training, at the zero start on
+    all rows, from :data:`NORMALIZER_SAMPLES` random training samples (all if fewer). The
+    subset has its own generator seeded by ``config.seed``, so the training batches are unchanged.
 
     A step with a non-finite loss or gradient norm is rejected (as in FA2026): the model
     returns to the stage's best state so far and Adam restarts with fresh moments, the
@@ -86,8 +96,11 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
     val_nmse = partial(nmse_loss, w=0)  # final iterate with the full operator, for any loss
     solve = build_solve(config, model)
     if isinstance(model, NeuralAugmentation):
-        problems = None if index_train is None else index_train[: config.batch_size]
-        model.init_normalizers(y_train[: config.batch_size], batch_operator(operator, column_norms, problems)[0])
+        generator = torch.Generator(device=config.torch_device).manual_seed(config.seed)
+        samples = torch.randperm(y_train.shape[0], generator=generator, device=config.torch_device)
+        samples = samples[:NORMALIZER_SAMPLES]
+        problems = None if index_train is None else index_train[samples]
+        model.init_normalizers(y_train[samples], batch_operator(operator, column_norms, problems)[0])
     batches = iterate_batches(config, y_train.shape[0], index_train)
     best_state = clone_state(model)
     history = []

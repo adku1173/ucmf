@@ -66,21 +66,21 @@ def operator_source(operator):
 
 def scheduled_step_params(gammas, thetas):
     """Step parameters ``gammas[k]``, ``thetas[k]`` for ``reference_iterates``."""
-    return 0, lambda residual, direction, k: (gammas[k], thetas[k], k + 1)
+    return 0, lambda residual, proxy, k: (gammas[k], thetas[k], k + 1)
 
 
 def model_step_params(model, batch_size):
     """Step parameters of a learned or NA model for ``reference_iterates``.
 
     NA: the controller is fed independently computed features of the residual
-    and the direction.
+    and the error proxy.
     """
     if not isinstance(model, NeuralAugmentation):
         return scheduled_step_params(model.gamma, model.theta)
     controller = model.controller
 
-    def step(residual, direction, state):
-        features = torch.stack((residual.abs().sum(1) / residual.shape[1], direction.abs().sum(1)), dim=1)
+    def step(residual, proxy, state):
+        features = torch.stack((residual.abs().sum(1) / residual.shape[1], proxy.abs().sum(1)), dim=1)
         features = (features - controller.feature_mean) / controller.feature_std
         hidden, cell = controller.lstm(features, state)
         gamma, theta = F.softplus(controller.linear(torch.relu(controller.lll(cell)))).split(1, dim=1)
@@ -89,13 +89,14 @@ def model_step_params(model, batch_size):
     return (controller.hidden_init.expand(batch_size, -1), controller.cell_init.expand(batch_size, -1)), step
 
 
-def reference_iterates(M, P, Q, A, y, x0, t, step_params, *, nonnegative=False, accelerated=True, x_shift=0.0):
+def reference_iterates(M, P, C, A, y, x0, t, step_params, *, nonnegative=False, accelerated=True, x_shift=0.0):
     """Independent dense (F)ISTA iteration; returns all ``t`` iterates ``(t, B, n)``.
 
-    The direction at the current point ``p`` is ``(M.T @ y - P.T @ (Q @ p)) / m``.
-    ``step_params = (state, step)`` with ``step(residual, direction, state) ->
-    (gamma, theta, state)`` gets the physical residual ``y - A p``. ``x_shift``
-    emulates a begin callback that adds it to ``x`` in place before each step.
+    The direction at the current point ``p`` is ``(M.T @ y - P.T @ C @ A @ p) / m``,
+    computed without the residual chain of the models. ``step_params = (state, step)`` with
+    ``step(residual, proxy, state) -> (gamma, theta, state)`` gets the physical residual
+    ``r = y - A p`` and the error proxy ``P.T @ C @ r``. ``x_shift`` emulates a begin
+    callback that adds it to ``x`` in place before each step.
     """
     measurement = (M.mT @ y.unsqueeze(-1)).squeeze(-1)
     state, step = step_params
@@ -103,10 +104,11 @@ def reference_iterates(M, P, Q, A, y, x0, t, step_params, *, nonnegative=False, 
     for _ in range(t):
         x = x + x_shift
         point = z if accelerated else x
-        feedback = (P.mT @ (Q @ point.unsqueeze(-1))).squeeze(-1)
+        feedback = (P.mT @ (C @ (A @ point.unsqueeze(-1)))).squeeze(-1)
         direction = (measurement - feedback) / y.shape[-1]
         residual = y - (A @ point.unsqueeze(-1)).squeeze(-1)
-        gamma, theta, state = step(residual, direction, state)
+        proxy = (P.mT @ (C @ residual.unsqueeze(-1))).squeeze(-1)
+        gamma, theta, state = step(residual, proxy, state)
         proposal = point + gamma * direction
         if nonnegative:
             x_next = torch.relu(proposal - theta)

@@ -47,9 +47,8 @@ class _SingleWeight(FISTA):
         """Detach the operator and bind the weighted update direction for one solve."""
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
         weight_operator = make_weight_operator(operator, self.B, self.weight_mode)
-        gradient = self._make_gradient(y, operator, weight_operator)
-        residual_gradient = self._make_residual_gradient(y, operator, weight_operator)
-        return y, x0, gradient, residual_gradient, {'A': operator, 'W': weight_operator, 'y': y}
+        # Error proxy u = W.T r; a single weight has no offset, so the direction is u / m.
+        return y, x0, operator, weight_operator.adjoint, 0.0, {'A': operator, 'y': y}
 
 
 class AdaLFISTASW(LearnedParams, _SingleWeight):
@@ -70,7 +69,7 @@ class AdaLFISTASW(LearnedParams, _SingleWeight):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A`` and ``W``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     B : Tensor, optional
         Initial ``(m, m)`` auxiliary weight; defaults to the identity, which reproduces FISTA.
     weight_mode : {'factored', 'precomputed'}, optional
@@ -87,7 +86,7 @@ class NA_AdaLFISTASW(NeuralAugmentation, _SingleWeight):
     """NA-Ada-LFISTA-SW: trainable ``B``; an LSTM predicts the step size and threshold.
 
     Same update direction as :class:`AdaLFISTASW`, but the step size and threshold
-    are predicted per sample and iteration from the residual and direction norms,
+    are predicted per sample and iteration from the residual and error-proxy norms,
     see :class:`~ucmf.optim.neural_augmentation.NeuralAugmentation`. Any ``t >= 0``
     is allowed. Call ``init_normalizers`` once before solving. All arguments are
     keyword-only.
@@ -105,7 +104,7 @@ class NA_AdaLFISTASW(NeuralAugmentation, _SingleWeight):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A`` and ``W``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     B : Tensor, optional
         Initial ``(m, m)`` auxiliary weight; defaults to the identity, which reproduces FISTA.
     weight_mode : {'factored', 'precomputed'}, optional

@@ -85,9 +85,11 @@ class ProblemCases:
         [None, [0, 2, 3, 5, 8, 13], [[0, 2, 3, 5, 8, 13], [1, 2, 4, 5, 9, 15]]],
         ids=['full', 'shared-rows', 'per-problem-rows'],
     )
-    def case_matrix(self, rows):
+    @parametrize('batched', [False, True], ids=['shared-matrix', 'batched-matrix'])
+    def case_matrix(self, rows, batched):
         rng = torch.Generator().manual_seed(12)
-        A = torch.randn(NUM_MICS * NUM_MICS, NUM_SOURCES, dtype=torch.float64, generator=rng).requires_grad_()
+        shape = (BATCH, NUM_MICS * NUM_MICS, NUM_SOURCES) if batched else (NUM_MICS * NUM_MICS, NUM_SOURCES)
+        A = torch.randn(shape, dtype=torch.float64, generator=rng).requires_grad_()
         operator = MatrixMult(A)
         if rows is not None:
             operator = operator.select_rows(torch.tensor(rows))

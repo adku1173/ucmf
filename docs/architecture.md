@@ -3,25 +3,27 @@
 ## Classical solvers
 
 ```text
-forward → _prepare_operator_inputs → resolve lam/gamma/theta → _iterate
-  ISTA:  x ← shrink(x + gamma · gradient(x), theta)
+forward → _prepare_update → resolve lam/gamma/theta → _make_update → _iterate
+  ISTA:  x ← shrink(x + gamma · update(x), theta)
   FISTA: _iterate_accelerated: x_next ← step at z; tk, z ← Nesterov update
 ```
 
 - Explicit loops with local `x`, `z`, `tk`; no state objects. Least squares is the only data fit.
 - `_prepare_operator_inputs` validates `y`, `x0`, and the operator (shape, batch size, dtype,
   device), detaches the operator, and turns a missing `x0` into zeros. It never casts or moves.
-- `_make_gradient(y, operator, weight_operator)` binds the data once per solve and returns
-  `gradient(x)`; subclasses override it to change the direction.
+- `_prepare_update(y, x0, operator)` calls it and returns `(y, x0, operator, proxy, offset,
+  callback_metadata)`, the ingredients of the update direction (see below); ISTA/FISTA use
+  `proxy = A.T` and `offset = 0`. Subclasses override it to change the direction.
+- `_make_update(y, operator, proxy, offset)` binds the data once per solve and returns
+  `update(x) = (proxy(y - A x) + offset) / m`, the negative gradient of the data term.
 - Stateless helpers live in `utils.py` and are no subclass hooks.
 
 ## Callback lifecycle
 
 `_start_iterations` clears `stop`. Per step, `_on_iteration_begin` sets `iter` and runs the
 begin callbacks (a requested stop ends the loop), then the step runs, then
-`_on_iteration_end` passes `gamma`, `theta`, and `callback_metadata` (`A`, `W`, `y`,
-model-specific entries) to the end callbacks. Classical solves pass `W = A`.
-Solvers and callbacks are not reentrant.
+`_on_iteration_end` passes `gamma`, `theta`, and `callback_metadata` (the detached operator
+`A` and `y`, for every solver) to the end callbacks. Solvers and callbacks are not reentrant.
 
 ## Unfolded models: weight base × step-parameter mixin
 
@@ -32,15 +34,30 @@ Solvers and callbacks are not reentrant.
 | `_ReducedSingleWeight` (`Br`) | `AdaLFISTASWR` | `NA_AdaLFISTASWR` |
 | `_ReducedTwoWeights` (`Br1`, `Br2`) | `AdaLFISTAR` | `NA_AdaLFISTAR` |
 
-- Weight bases subclass FISTA and implement `_prepare_update(y, x0, operator)` →
-  `(y, x0, gradient, residual_gradient, callback_metadata)`.
+- Weight bases subclass FISTA and override `_prepare_update(y, x0, operator)` with their
+  error proxy and offset.
 - Mixins own `forward`: `LearnedParams` runs `_iterate_accelerated` with per-layer
   `softplus(_gamma)`, `softplus(_theta)`; `NeuralAugmentation` runs its own loop with local
-  LSTM state ([0008](adr/0008-neural-augmentation-mixins.md)). New step-parameter kinds are
+  LSTM state. New step-parameter kinds are
   new mixins, new weight types new bases.
-- Directions: SW/SWR `W.T (y - A z) / m` with `W = B A`; LFISTA/R `(M.T y - R.T R z) / m`
-  with `R = B1 A`, `M = B2 A` ([0006](adr/0006-two-matrix-ada-lfista.md)). SWR/R use the congruence
-  `B v = hvec(Br hvec*(v) Br^H)`. Subsets restrict the weights via `operator.rows` / `operator.mics`.
+- Every direction is the chain residual → error proxy → direction:
+
+  ```text
+  r = y - A z                  residual, utils.residual
+  u = proxy(r)                 A.T r (ISTA/FISTA), W.T r (SW/SWR), R.T (C1 r) (LFISTA/R)
+  d = (u + offset) / m         offset = 0 for one weight, M.T y - R.T (C1 y) for LFISTA/R
+  ```
+
+  with `W = B A`, `R = C1 A`, `M = B2 A`, and `C1` the active recurrence weight. For LFISTA/R,
+  `R z = C1 A z` gives `M.T y - R.T R z = R.T C1 (y - A z) + (M.T y - R.T C1 y)`; the
+  derivation is in the docstring of `ucmf.optim.ada_lfista`. SWR/R use the congruence
+  `B v = hvec(Br hvec*(v) Br^H)`. Subsets restrict the weights via `operator.rows` /
+  `operator.mics` before they are composed (`make_active_weight`,
+  `make_active_propagation_weight`); after masking, `C1.T C1` is not the restricted
+  `B1.T B1` (or the congruence with `Br1^H Br1`).
+- NA controller features: `(||r||_1 / m, ||u||_1)` (`neural_augmentation_features`), so the error
+  feature vanishes for `A z = y` and does not depend on `B2`/`Br2`. With a fixed readout, NA
+  models reproduce the corresponding Ada models exactly.
 - `weight_mode='precomputed'` (SW, LFISTA) forms the dense product once per solve. The default
   `'factored'` works with every operator; `'precomputed'` pays off for one dense operator per
   batch with many rows (about 25 % at 64 microphones) and loses for per-problem operators.
@@ -51,8 +68,7 @@ Solvers and callbacks are not reentrant.
 
 ## Scaling
 
-Solvers work in normalized coordinates and never see the column norms
-([0009](adr/0009-column-normalization.md)):
+Solvers work in normalized coordinates and never see the column norms:
 
 ```text
 A → normalize_operator → (D = A U^-1, u) → solver(y, operator=D) → x → to_source(x, u) → q
@@ -87,10 +103,13 @@ train_model: normalize_operator → prepare_data (train, val; equireg) → build
 ```
 
 - One function per objective in `OBJECTIVES` (`nmse`, `lasso`, `bic`, `cv`); `build_loss`
-  binds `loss_kwargs`, `w`, and the CV generator ([0010](adr/0010-training-objectives.md)).
+  binds `loss_kwargs`, `w`, and the CV generator.
 - `build_solve` uses `compile_unrolled(model, stages)` (`compile=True`) or `all_iterates`.
+- NA models: `init_normalizers` once before training, on all rows (also for CV), from
+  `NORMALIZER_SAMPLES = 16384` random training samples with an own generator (the batches are
+  unchanged); stored data may be ordered, e.g. by frequency (issue #7).
 - CV splits `rows`, `complex_rows`, `mics`, `mics_cross` return `(op_t, train_rows, val_rows)`.
-- Dictionary bank ([0011](adr/0011-dictionary-banks.md)): a per-problem operator of `K`
+- Dictionary bank: a per-problem operator of `K`
   entries plus `index_train`/`index_val`; `select_problems` picks a batch's entries.
   `batch_sampling='random'` mixes entries (one dictionary per sample), `'per_dictionary'`
   uses one entry per batch (shared operator).
@@ -103,3 +122,8 @@ train_model: normalize_operator → prepare_data (train, val; equireg) → build
 `classical`/`unfolded`, `learned`/`na`, `dense`, `cmf_only`, `weight_mode`, `matrix_free`, `two_weights`),
 `ProblemCases`, and `OperatorCases`. `tests/helpers.py` holds callbacks and the dense
 reference iteration. Shared properties are tested once in `test_models.py`.
+`tests/regression/test_solvers.py` snapshots (pytest-regtest) all iterates and gradients of
+every solver on every compatible operator variant, weight mode, and sign constraint; its
+`SolverCases` live in the test module because pytest-cases creates the fixtures of the nested
+`ProblemCases` there. After an intended change, reset the snapshots with
+`uv run pytest --regtest-reset tests/regression`.

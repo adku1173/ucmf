@@ -3,7 +3,8 @@
 Tags: ``classical`` (ISTA/FISTA) or ``unfolded``; unfolded models are ``learned``
 or ``na``. ``dense`` (accepts ``MatrixMult``), ``cmf_only`` (requires CMF
 coordinates), ``weight_mode`` (accepts ``weight_mode='precomputed'``), ``matrix_free`` (reduced
-weights, default ``weight_mode='matrix_free'``), ``two_weights`` (``W_recurrent`` callback).
+weights, default ``weight_mode='matrix_free'``), ``two_weights`` (recurrence and measurement
+weight, LFISTA/R).
 """
 
 from dataclasses import make_dataclass
@@ -51,9 +52,9 @@ ModelSpec = make_dataclass(
     - ``make_model(num_mics, r_diag, **kwargs)`` calls the constructor for a full
       array of ``num_mics`` microphones; ``model_kwargs`` are its default arguments.
     - ``solve(model, y, operator, x0=None, t=T)`` runs the forward.
-    - ``dense_weights(model, operator)`` returns ``(M, P, Q)`` on the active rows,
+    - ``dense_weights(model, operator)`` returns ``(M, P, C)`` on the active rows,
       differentiable in the model parameters: the update direction at ``p`` is
-      ``(M.T @ y - P.T @ (Q @ p)) / m``.
+      ``(M.T @ y - P.T @ C @ A @ p) / m``, the error proxy ``P.T @ C @ (y - A @ p)``.
     - ``step_params(model, batch_size)`` gives the step parameters for
       ``helpers.reference_iterates``; ``accelerated`` selects FISTA momentum.
     - ``state_names`` are the expected ``state_dict`` keys; ``init_weights`` the
@@ -122,38 +123,43 @@ def congruence_weight(Br_re, Br_im, num_mics, r_diag):
     return hvec(weighted.real, weighted.imag).mT
 
 
+def identity(A):
+    """Identity in the active measurement coordinates of ``A``."""
+    return torch.eye(A.shape[-2], dtype=A.dtype)
+
+
 def classical_weights(model, operator):
     A = dense_matrix(operator)
-    return A, A, A
+    return A, A, identity(A)
 
 
 def sw_weights(model, operator):
     A = dense_matrix(operator)
     W = restrict(model.B, operator.rows) @ A
-    return W, W, A
+    return W, W, identity(A)
 
 
 def lfista_weights(model, operator):
     A = dense_matrix(operator)
-    R = restrict(model.B1, operator.rows) @ A
+    C1 = restrict(model.B1, operator.rows)
     M = restrict(model.B2, operator.rows) @ A
-    return M, R, R
+    return M, C1 @ A, C1
 
 
 def swr_weights(model, operator):
     A = dense_matrix(operator)
     B = congruence_weight(model.Br_re, model.Br_im, model.num_mics, model.r_diag)
     W = restrict(B, operator.rows) @ A
-    return W, W, A
+    return W, W, identity(A)
 
 
 def r_weights(model, operator):
     A = dense_matrix(operator)
     B1 = congruence_weight(model.Br1_re, model.Br1_im, model.num_mics, model.r_diag)
     B2 = congruence_weight(model.Br2_re, model.Br2_im, model.num_mics, model.r_diag)
-    R = restrict(B1, operator.rows) @ A
+    C1 = restrict(B1, operator.rows)
     M = restrict(B2, operator.rows) @ A
-    return M, R, R
+    return M, C1 @ A, C1
 
 
 def dense_size(num_mics, r_diag):
@@ -170,7 +176,7 @@ def classical_spec(model_type, accelerated):
         model_kwargs={},
         solve=lambda model, y, operator, x0=None, t=T: model(y, x0=x0, t=t, operator=operator, lam=LAM, gamma=GAMMA),
         dense_weights=classical_weights,
-        step_params=lambda model, batch_size: (0, lambda residual, direction, k: (GAMMA, LAM * GAMMA, k + 1)),
+        step_params=lambda model, batch_size: (0, lambda residual, proxy, k: (GAMMA, LAM * GAMMA, k + 1)),
         accelerated=accelerated,
         state_names=[],
         init_weights=(),

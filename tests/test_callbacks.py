@@ -63,13 +63,13 @@ def test_step_collector_detaches_and_copies_parameters():
 
 
 @pytest.mark.parametrize('solver_type', [ISTA, FISTA])
-def test_classical_callbacks_receive_operator_as_weight_and_fixed_step_parameters(solver_type, recorder):
+def test_classical_callbacks_receive_operator_and_fixed_step_parameters(solver_type, recorder):
     """Order, detached operator, and y are tested for all models in test_models."""
     A = torch.eye(2, requires_grad=True)
     solver_type(callbacks=[recorder])(torch.ones(1, 2), operator=MatrixMult(A), lam=0.1, gamma=0.2, t=3)
     for kwargs in recorder.end_kwargs:
         operator = kwargs['A']
-        assert isinstance(operator, MatrixMult) and kwargs['W'] is operator
+        assert isinstance(operator, MatrixMult) and set(kwargs) == {'A', 'y', 'gamma', 'theta'}
         torch.testing.assert_close(operator.matrix, A)
         assert kwargs['gamma'] == 0.2
         assert kwargs['theta'] == pytest.approx(0.02)

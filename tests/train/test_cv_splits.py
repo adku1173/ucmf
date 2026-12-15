@@ -126,7 +126,7 @@ def test_cv_trains_with_every_split(split):
 @pytest.mark.parametrize('model', [('AdaLFISTAR', {'num_iterations': 2}), ('NA_AdaLFISTASWR', {})], ids=lambda m: m[0])
 @pytest.mark.parametrize('split', ['rows', 'complex_rows'])
 def test_cv_row_splits_train_reduced_models(split, model):
-    """Reduced weights act on the principal submatrix of the train rows (ADR 0010)."""
+    """Reduced weights act on the principal submatrix of the train rows."""
     model_name, size = model
     model_kwargs = {'num_mics': C, 'gamma_init': 0.3, 'theta_init': 0.01, **size}
     config = cv_config(model_name=model_name, model_kwargs=model_kwargs, loss_kwargs={'split': split}, w=0.5)

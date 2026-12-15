@@ -48,9 +48,8 @@ class _ReducedSingleWeight(FISTA):
         validate_cmf_operator(operator, self.num_mics, self.r_diag)
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
         weight_operator = make_propagation_weight_operator(operator, self.Br_re, self.Br_im, self.weight_mode)
-        gradient = self._make_gradient(y, operator, weight_operator)
-        residual_gradient = self._make_residual_gradient(y, operator, weight_operator)
-        return y, x0, gradient, residual_gradient, {'A': operator, 'W': weight_operator, 'y': y}
+        # Error proxy u = W.T r; a single weight has no offset, so the direction is u / m.
+        return y, x0, operator, weight_operator.adjoint, 0.0, {'A': operator, 'y': y}
 
 
 class AdaLFISTASWR(LearnedParams, _ReducedSingleWeight):
@@ -71,7 +70,7 @@ class AdaLFISTASWR(LearnedParams, _ReducedSingleWeight):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A`` and ``W``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     r_diag : bool, optional
         Whether the CSM diagonal is omitted (default False); must match the operator.
     weight_mode : {'matrix_free', 'factored', 'precomputed'}, optional
@@ -85,7 +84,7 @@ class NA_AdaLFISTASWR(NeuralAugmentation, _ReducedSingleWeight):
     """NA-Ada-LFISTA-SWR: trainable ``Br_re`` and ``Br_im``; an LSTM predicts the step parameters.
 
     Same update direction as :class:`AdaLFISTASWR`, but the step size and threshold
-    are predicted per sample and iteration from the residual and direction norms,
+    are predicted per sample and iteration from the residual and error-proxy norms,
     see :class:`~ucmf.optim.neural_augmentation.NeuralAugmentation`. Any ``t >= 0``
     is allowed. Call ``init_normalizers`` once before solving. All arguments are
     keyword-only.
@@ -103,7 +102,7 @@ class NA_AdaLFISTASWR(NeuralAugmentation, _ReducedSingleWeight):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A`` and ``W``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     r_diag : bool, optional
         Whether the CSM diagonal is omitted (default False); must match the operator.
     weight_mode : {'matrix_free', 'factored', 'precomputed'}, optional

@@ -134,7 +134,7 @@ SPLITS = {'rows': split_rows, 'complex_rows': split_complex_rows, 'mics': split_
 def cv_loss(solve, y, q, t, operator, column_norms, *, w, generator, split='rows', train_ratio=0.8):
     """Weighted CV residual ``||D_v x - y_v||^2 / (2 m_v)`` of iterates solved on the train rows.
 
-    Column norms and ``lambda_max`` of the train subset also scale the val rows (ADR 0009);
+    Column norms and ``lambda_max`` of the train subset also scale the val rows;
     ``D_v x`` is the full forward of ``x / u_t``, so no val operator is formed.
     """
     op_t, train, val = SPLITS[split](operator, y, train_ratio, generator)

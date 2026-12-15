@@ -10,6 +10,7 @@ import math
 from .operator import LinearOperator
 from .utils import (
     default_gamma_from_operator,
+    residual,
     resolve_batch_param,
     validate_tensor,
 )
@@ -91,24 +92,25 @@ class ISTA(nn.Module):
         """
         return F.relu(x - thresh)
 
-    def _make_gradient(self, y, operator, weight_operator):
-        """Bind the data and operators for the negative LS direction at ``x``."""
+    def _prepare_update(self, y, x0, operator):
+        """Prepare the inputs and the ingredients of the update direction for one solve.
+
+        Returns ``(y, x0, operator, proxy, offset, callback_metadata)``. The update
+        direction at ``x`` is ``(proxy(r) + offset) / m`` with the residual ``r = y - A x``,
+        see :meth:`_make_update`. Classical solvers use ``proxy = A.T`` and ``offset = 0``;
+        the weight bases of the unfolded models override this method.
+        """
+        y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
+        return y, x0, operator, operator.adjoint, 0.0, {'A': operator, 'y': y}
+
+    def _make_update(self, y, operator, proxy, offset):
+        """Bind the update direction ``(proxy(y - A x) + offset) / m`` of a point ``x``."""
         m = float(y.shape[1])
 
-        def gradient(x):
-            return weight_operator.adjoint(y - operator.forward(x)) / m
+        def update(x):
+            return (proxy(residual(y, operator, x)) + offset) / m
 
-        return gradient
-
-    def _make_residual_gradient(self, y, operator, weight_operator):
-        """Like ``_make_gradient``, but also return the residual ``y - A x`` the direction uses."""
-        m = float(y.shape[1])
-
-        def residual_gradient(x):
-            residual = y - operator.forward(x)
-            return residual, weight_operator.adjoint(residual) / m
-
-        return residual_gradient
+        return update
 
     def get_shrink_func(self):
         """Return the shrinkage function for the configured constraint.
@@ -122,15 +124,16 @@ class ISTA(nn.Module):
             return self.shrink_nonnegative
         return self.shrink
 
-    def step(self, x, gradient, shrink_func, gamma, theta):
+    def step(self, x, update, shrink_func, gamma, theta):
         """Perform one proximal gradient step.
 
         Parameters
         ----------
         x : Tensor
             Current point of shape ``(B, n)``.
-        gradient : callable
-            Prepared negative-gradient direction ``gradient(x)`` of shape ``(B, n)``.
+        update : callable
+            Prepared update direction ``update(x)`` of shape ``(B, n)``, the negative
+            gradient of the least-squares term.
         shrink_func : callable
             Shrinkage function, see :meth:`get_shrink_func`.
         gamma, theta : float or Tensor
@@ -139,9 +142,9 @@ class ISTA(nn.Module):
         Returns
         -------
         Tensor
-            ``shrink_func(x + gamma * gradient(x), theta)``.
+            ``shrink_func(x + gamma * update(x), theta)``.
         """
-        return shrink_func(x + gamma * gradient(x), theta)
+        return shrink_func(x + gamma * update(x), theta)
 
     def _prepare_operator_inputs(self, y, x0, operator):
         """Validate ``y``, ``x0`` and the operator, add batch axes, and detach the operator.
@@ -201,7 +204,7 @@ class ISTA(nn.Module):
         return gamma_value, theta_value
 
     def _start_iterations(self):
-        """Clear the stop flag; callbacks get ``y`` through the end-callback metadata."""
+        """Clear the stop flag before the first iteration of a solve."""
         self.stop = False
 
     def _on_iteration_begin(self, k, x):
@@ -217,7 +220,7 @@ class ISTA(nn.Module):
             cb.on_step_end(self, x, gamma=gamma, theta=theta, **callback_metadata)
         return not self.stop
 
-    def _iterate(self, y, x0, gamma, theta, t, *, gradient, callback_metadata):
+    def _iterate(self, x0, gamma, theta, t, *, update, callback_metadata):
         """Run fixed-step ISTA with the solution local to this solve."""
         shrink_func = self.get_shrink_func()
         x = x0.clone()
@@ -226,7 +229,7 @@ class ISTA(nn.Module):
         for k in range(t):
             if not self._on_iteration_begin(k, x):
                 break
-            x = self.step(x, gradient, shrink_func, gamma, theta)
+            x = self.step(x, update, shrink_func, gamma, theta)
             if not self._on_iteration_end(x, gamma, theta, **callback_metadata):
                 break
         return x
@@ -267,14 +270,14 @@ class ISTA(nn.Module):
         if t < 0:
             msg = 't must be non-negative.'
             raise ValueError(msg)
-        y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
+        y, x0, operator, proxy, offset, callback_metadata = self._prepare_update(y, x0, operator)
         batch_size = y.shape[0]
         lam_value = self._resolve_lam_value(lam, batch_size, operator)
         gamma_value, theta_value = self._resolve_gamma_theta(lam_value, gamma, batch_size, operator)
         return self._iterate(
-            y, x0, gamma_value, theta_value, t,
-            gradient=self._make_gradient(y, operator, operator),
-            callback_metadata={'A': operator, 'W': operator, 'y': y},
+            x0, gamma_value, theta_value, t,
+            update=self._make_update(y, operator, proxy, offset),
+            callback_metadata=callback_metadata,
         )
 
 
@@ -302,7 +305,7 @@ class FISTA(ISTA):
             return new
         return torch.where(k < active_iterations, new, old)
 
-    def _iterate_accelerated(self, y, x0, t, step_params_fn, *, gradient, callback_metadata, active_iterations=None):
+    def _iterate_accelerated(self, x0, t, step_params_fn, *, update, callback_metadata, active_iterations=None):
         """Run FISTA with local momentum and caller-provided step parameters."""
         shrink_func = self.get_shrink_func()
         # Separate copies: begin callbacks may modify x in place, and the output must not alias x0.
@@ -315,7 +318,7 @@ class FISTA(ISTA):
             if not self._on_iteration_begin(k, x):
                 break
             gamma_k, theta_k = step_params_fn(k)
-            x_next = self.step(z, gradient, shrink_func, gamma_k, theta_k)
+            x_next = self.step(z, update, shrink_func, gamma_k, theta_k)
             tk, z_next = self._nesterov_momentum(tk, x, x_next)
             x = self._keep_inactive(k, active_iterations, x_next, x)
             z = self._keep_inactive(k, active_iterations, z_next, z)
@@ -323,11 +326,11 @@ class FISTA(ISTA):
                 break
         return x
 
-    def _iterate(self, y, x0, gamma, theta, t, *, gradient, callback_metadata):
+    def _iterate(self, x0, gamma, theta, t, *, update, callback_metadata):
         """Run FISTA iterations with Nesterov momentum and return the solution."""
         return self._iterate_accelerated(
-            y, x0, t,
+            x0, t,
             step_params_fn=lambda _k: (gamma, theta),
-            gradient=gradient,
+            update=update,
             callback_metadata=callback_metadata,
         )

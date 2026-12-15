@@ -13,7 +13,8 @@ import torch
 def scheduled_reference(A, y, x0, gammas, thetas, *, accelerated):
     """Final iterate of the shared dense reference with the classical direction."""
     step_params = scheduled_step_params(gammas, thetas)
-    return reference_iterates(A, A, A, A, y, x0, len(gammas), step_params, accelerated=accelerated)[-1]
+    identity = torch.eye(A.shape[0], dtype=A.dtype)
+    return reference_iterates(A, A, identity, A, y, x0, len(gammas), step_params, accelerated=accelerated)[-1]
 
 
 class ScheduledFISTA(FISTA):
@@ -25,11 +26,11 @@ class ScheduledFISTA(FISTA):
         self.thetas = torch.nn.Parameter(torch.tensor([0.01, 0.02, 0.015], dtype=torch.float64))
 
     def forward(self, y, x0=None, t=1, operator=None):
-        y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
+        y, x0, operator, proxy, offset, callback_metadata = self._prepare_update(y, x0, operator)
         return self._iterate_accelerated(
-            y, x0, t, self._step_params,
-            gradient=self._make_gradient(y, operator, operator),
-            callback_metadata={'A': operator, 'W': operator, 'y': y},
+            x0, t, self._step_params,
+            update=self._make_update(y, operator, proxy, offset),
+            callback_metadata=callback_metadata,
         )
 
     def _step_params(self, k):
@@ -66,13 +67,13 @@ def test_own_recurrent_loop_keeps_graphs_and_resets_local_hidden_state(solver_ty
             super().__init__(nonnegative=False)
             self.gain = torch.nn.Parameter(torch.tensor(0.2, dtype=torch.float64))
 
-        def _iterate(self, y, x0, gamma, theta, t, *, gradient, callback_metadata):
+        def _iterate(self, x0, gamma, theta, t, *, update, callback_metadata):
             shrink_func = self.get_shrink_func()
             x = x0.clone()
             z = x0.clone() if solver_type is FISTA else x
             tk = 1.0
-            hidden = y.new_zeros(y.shape[0], 1)
-            cell = y.new_zeros(y.shape[0], 1)
+            hidden = x0.new_zeros(x0.shape[0], 1)
+            cell = x0.new_zeros(x0.shape[0], 1)
             lam = theta / gamma
 
             self._start_iterations()
@@ -81,12 +82,12 @@ def test_own_recurrent_loop_keeps_graphs_and_resets_local_hidden_state(solver_ty
                     break
                 visited.append((k, hidden, cell))
                 point = z if solver_type is FISTA else x
-                grad = gradient(point)
-                cell = torch.tanh(cell + self.gain * grad.mean(dim=1, keepdim=True))
+                direction = update(point)
+                cell = torch.tanh(cell + self.gain * direction.mean(dim=1, keepdim=True))
                 hidden = 0.5 * hidden + cell
                 gamma = 0.1 + hidden.sigmoid() * 0.05
                 theta = lam * gamma
-                x_next = shrink_func(point + gamma * grad, theta)
+                x_next = shrink_func(point + gamma * direction, theta)
                 if solver_type is FISTA:
                     tk, z = self._nesterov_momentum(tk, x, x_next)
                 x = x_next
@@ -144,19 +145,19 @@ def test_existing_momentum_hook_can_disable_acceleration():
 
 
 @pytest.mark.parametrize('solver_type', [ISTA, FISTA])
-def test_gradient_and_callback_hooks_are_dispatched(solver_type):
+def test_update_and_callback_hooks_are_dispatched(solver_type):
     seen = []
 
     class CustomSolver(solver_type):
-        def _make_gradient(self, y, operator, weight_operator):
-            seen.append('prepare gradient')
-            gradient = super()._make_gradient(y, operator, weight_operator)
+        def _make_update(self, y, operator, proxy, offset):
+            seen.append('prepare update')
+            update = super()._make_update(y, operator, proxy, offset)
 
-            def scaled_gradient(x):
-                seen.append('gradient')
-                return 2 * gradient(x)
+            def scaled_update(x):
+                seen.append('update')
+                return 2 * update(x)
 
-            return scaled_gradient
+            return scaled_update
 
         def _start_iterations(self):
             seen.append('start')
@@ -176,6 +177,6 @@ def test_gradient_and_callback_hooks_are_dispatched(solver_type):
     actual = CustomSolver()(y, operator=operator, lam=0.0, gamma=0.2, t=3)
     expected = solver_type()(y, operator=operator, lam=0.0, gamma=0.4, t=3)
     torch.testing.assert_close(actual, expected)
-    assert seen == ['prepare gradient', 'start'] + ['begin', 'gradient', 'end'] * 3
+    assert seen == ['prepare update', 'start'] + ['begin', 'update', 'end'] * 3
 
 

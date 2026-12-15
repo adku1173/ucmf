@@ -90,8 +90,8 @@ diagonal-removal setting, and off-diagonal weights (the source repo uses
 `ucmf.optim` also exports:
 
 - `IterationCallback`: override `on_step_begin` / `on_step_end`; set
-  `solver.stop = True` to stop. End callbacks receive `gamma`, `theta`, `A`, `W`, `y`;
-  `A` and `W` both refer to the same detached operator for classical ISTA/FISTA.
+  `solver.stop = True` to stop. End callbacks receive `gamma`, `theta`, the detached
+  operator `A`, and `y`.
 - `SolutionChangeStopper`: relative or absolute iterate-change stopping; every
   sample in the batch must meet the tolerance. Resets on iteration zero.
   The criterion is evaluated only every `check_every` steps (default 100),
@@ -117,7 +117,8 @@ and `gamma`; the operator is detached. Use `torch.no_grad()` for inference.
 | `AdaLFISTAR` / `NA_AdaLFISTAR` | complex `Br1`, `Br2` (`c × c`) | CMF |
 
 `AdaLFISTA*` learn one `gamma`/`theta` per iteration; `NA_AdaLFISTA*` predict them per
-sample with an LSTM. Weights start at the identity, which reproduces FISTA.
+sample with an LSTM from the residual norm and the L1 norm of the error proxy
+(`A.T W.T r`, or `A.T C1.T C1 r` for the two-weight models). Weights start at the identity, which reproduces FISTA.
 `weight_mode` selects how the auxiliary weights are applied: `'factored'` (default of SW/LFISTA)
 or `'precomputed'` (dense `W = B A`, `CMFDictionary` or `MatrixMult` only); SWR/R additionally
 offer `'matrix_free'` (their default: the congruence with `Br`, `B` never formed), and with
@@ -167,7 +168,6 @@ For data with one dictionary per frequency bin, pass a bank (`H` of shape `(K, c
 the bank entry of every sample (`index_train`, `index_val`). `batch_sampling='random'`
 mixes dictionaries within a batch, `'per_dictionary'` draws each batch from one dictionary.
 The sample distribution over the bank (e.g. log-uniform in frequency) comes from the data.
-See [ADR 0011](docs/adr/0011-dictionary-banks.md).
 
 ```python
 config = TrainingConfig(..., operator_name='CMFPropagation', operator_kwargs={'H': H_bank})
@@ -177,8 +177,7 @@ result = train_model(config, y_train=y_train, y_val=y_val, q_train=q_train, q_va
 
 Objectives: `nmse` (supervised), `lasso` (`lam`), `bic` (`alpha=1e-2`), and `cv`
 (`split` in `rows`, `complex_rows`, `mics`, `mics_cross`; `train_ratio=0.8`). With
-`w > 0`, earlier iterates enter with normalized weights `w^(t-k)`. See
-[ADR 0010](docs/adr/0010-training-objectives.md).
+`w > 0`, earlier iterates enter with normalized weights `w^(t-k)`.
 
 Every validation point (`history`, Ray report) holds `stage`, `step`, `train_loss`, `val_loss`,
 `stage_best_val_loss`, `rejected_steps`, `train_seconds` (steps since the previous point, including
@@ -663,6 +662,7 @@ case: [docs/benchmarks/training.md](docs/benchmarks/training.md).
 
 ## Extending and testing
 
-Loops are explicit; subclasses reuse the protected preparation, gradient, and callback
+Loops are explicit; subclasses reuse the protected preparation, update, and callback
 helpers ([architecture guide](docs/architecture.md)). Shared model properties are tested
-once via pytest-cases in `tests/cases/`. See the [migration notes](docs/migration.md) for FA2026.
+once via pytest-cases in `tests/cases/`; `tests/regression/` holds pytest-regtest snapshots of
+every solver (reset only after intended changes: `uv run pytest --regtest-reset tests/regression`). See the [migration notes](docs/migration.md) for FA2026.

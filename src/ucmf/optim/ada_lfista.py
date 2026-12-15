@@ -11,19 +11,47 @@ with Nesterov momentum. This is not ``M.T @ (y - R @ z)``. With
 ``B1 = B2 = I`` the update reduces to FISTA; the source-space Gram ``R.T @ R``
 is never formed. ``gamma`` / ``theta`` are the applied softplus values of the
 unconstrained ``_gamma`` / ``_theta``; ``lam`` and ``gamma`` are no inputs.
+
+Residual, error proxy, and direction
+------------------------------------
+The direction is computed as a chain from the residual ``r = y - A z``. Let
+``C1 = B1[rows, rows]`` be the active recurrence weight, so that ``R = C1 @ A``
+(also for row subsets: both factors are restricted before they are composed).
+Adding and subtracting ``R.T @ C1 @ y`` gives
+
+    M.T @ y - R.T @ (R @ z)
+        = M.T @ y - R.T @ C1 @ A @ z                              (R z = C1 A z)
+        = M.T @ y - R.T @ C1 @ A @ z + R.T @ C1 @ y - R.T @ C1 @ y
+        = R.T @ C1 @ (y - A z)  +  (M.T @ y - R.T @ C1 @ y)
+        = u + offset,
+
+with the error proxy ``u = R.T @ (C1 @ r) = A.T @ C1.T @ C1 @ r`` and the constant
+``offset = M.T @ y - R.T @ (C1 @ y)``, computed once per solve. The update is thus
+
+    r = y - A z,    u = R.T @ (C1 @ r),    direction = (u + offset) / m.
+
+The neural augmentation uses ``||u||_1`` as error feature: it vanishes for
+``A z = y``, does not depend on ``B2``, and has no factor ``1 / m``. ``offset`` is
+the contribution of the measurement branch ``M`` and vanishes for ``B2 = B1``.
+Compared to ``M.T @ y - R.T @ (R @ z)``, the chain rounds differently, but costs
+the same with ``weight_mode='factored'`` (``A``, ``C1``, ``C1.T``, ``A.T`` per
+iteration); with ``'precomputed'``, applying ``C1`` adds one dense ``m x m`` product.
 """
 
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_weight_operator
+from .weights import make_active_weight, make_weight_operator
 
 import torch
 from torch import nn
 
 
 class _TwoWeights(FISTA):
-    """Update direction ``(M.T @ y - R.T @ (R @ z)) / m`` with ``R = B1 @ A``, ``M = B2 @ A``."""
+    """Update direction ``(R.T @ (C1 @ r) + offset) / m`` with ``R = C1 @ A``, ``M = B2 @ A``.
+
+    Equal to ``(M.T @ y - R.T @ (R @ z)) / m``, see the module docstring.
+    """
 
     def __init__(
         self, *, num_measurements, nonnegative=True, callbacks=None, B1=None, B2=None, weight_mode='factored',
@@ -48,22 +76,16 @@ class _TwoWeights(FISTA):
     def _prepare_update(self, y, x0, operator):
         """Detach the operator and bind the two-matrix update direction for one solve."""
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
+        recurrent_weight = make_active_weight(operator, self.B1)
         recurrent_operator = make_weight_operator(operator, self.B1, self.weight_mode)
         weight_operator = make_weight_operator(operator, self.B2)
-        # M.T @ y does not depend on the iteration; no need to form M.
-        measurement_term = weight_operator.adjoint(y)
-        m = float(y.shape[1])
+        # Constant per solve, see the module docstring; no need to form M.
+        offset = weight_operator.adjoint(y) - recurrent_operator.adjoint(recurrent_weight.forward(y))
 
-        def gradient(x):
-            feedback = recurrent_operator.adjoint(recurrent_operator.forward(x))
-            return (measurement_term - feedback) / m
+        def proxy(r):
+            return recurrent_operator.adjoint(recurrent_weight.forward(r))
 
-        def residual_gradient(x):
-            # The residual is only needed as a controller feature: one extra forward per call.
-            return y - operator.forward(x), gradient(x)
-
-        callback_metadata = {'A': operator, 'W': weight_operator, 'W_recurrent': recurrent_operator, 'y': y}
-        return y, x0, gradient, residual_gradient, callback_metadata
+        return y, x0, operator, proxy, offset, {'A': operator, 'y': y}
 
 
 class AdaLFISTA(LearnedParams, _TwoWeights):
@@ -84,7 +106,7 @@ class AdaLFISTA(LearnedParams, _TwoWeights):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A``, ``W = M``, and ``W_recurrent = R``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     B1, B2 : Tensor, optional
         Initial ``(m, m)`` weights of the recurrence and the measurement branch;
         default identity.
@@ -102,7 +124,7 @@ class NA_AdaLFISTA(NeuralAugmentation, _TwoWeights):
     """NA-Ada-LFISTA: trainable ``B1`` and ``B2``; an LSTM predicts the step size and threshold.
 
     Same update direction as :class:`AdaLFISTA`, but the step size and threshold
-    are predicted per sample and iteration from the residual and direction norms,
+    are predicted per sample and iteration from the residual and error-proxy norms,
     see :class:`~ucmf.optim.neural_augmentation.NeuralAugmentation`. Any ``t >= 0``
     is allowed. Call ``init_normalizers`` once before solving. All arguments are
     keyword-only.
@@ -120,7 +142,7 @@ class NA_AdaLFISTA(NeuralAugmentation, _TwoWeights):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A``, ``W = M``, and ``W_recurrent = R``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     B1, B2 : Tensor, optional
         Initial ``(m, m)`` weights of the recurrence and the measurement branch;
         default identity.

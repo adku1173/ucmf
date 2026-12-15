@@ -10,12 +10,12 @@ from ucmf.optim.operator import (
     _AuxiliaryPropagationOperator,
 )
 from ucmf.optim.utils import default_gamma_from_operator
-from ucmf.optim.weights import make_propagation_weight_operator
+from ucmf.optim.weights import make_active_propagation_weight, make_active_weight, make_propagation_weight_operator
 
-from cases.models import ModelCases, build_model
+from cases.models import ModelCases, build_model, congruence_weight, restrict
 from cases.operators import BATCH_SIZE, OperatorCases, cmf_matrix
-from cases.problems import NUM_MICS
-from helpers import assert_operator_matches
+from cases.problems import NUM_MICS, ProblemCases
+from helpers import assert_operator_matches, r_diag_of
 
 import numpy as np
 import pytest
@@ -202,6 +202,21 @@ def test_reduced_weight_of_row_subset_is_principal_submatrix(rows, mics, r_diag)
     subset = operator.select_rows(rows)
     expected = B[rows.unsqueeze(-1), rows.unsqueeze(-2)] @ subset.matrix
     assert_matches_on_random_inputs(make_propagation_weight_operator(subset, Br.real, Br.imag), expected)
+
+
+@parametrize_with_cases('operator, y, x0', cases=ProblemCases)
+def test_active_weight_is_principal_submatrix(operator, y, x0):
+    m = NUM_MICS * (NUM_MICS - int(r_diag_of(operator)))  # all rows of the full array
+    B = torch.randn(m, m, dtype=torch.float64, generator=torch.Generator().manual_seed(6))
+    assert_operator_matches(make_active_weight(operator, B), restrict(B, operator.rows), y, y)
+
+
+@parametrize_with_cases('operator, y, x0', cases=ProblemCases, has_tag='cmf')
+def test_active_propagation_weight_is_principal_submatrix(operator, y, x0):
+    Br_re, Br_im = torch.randn(2, NUM_MICS, NUM_MICS, dtype=torch.float64, generator=torch.Generator().manual_seed(7))
+    B = congruence_weight(Br_re, Br_im, NUM_MICS, operator.r_diag)
+    expected = restrict(B, operator.rows)
+    assert_operator_matches(make_active_propagation_weight(operator, Br_re, Br_im), expected, y, y)
 
 
 @pytest.mark.parametrize('operator_type', [CMFDictionary, CMFPropagation])

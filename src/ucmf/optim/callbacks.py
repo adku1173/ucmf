@@ -34,8 +34,7 @@ class IterationCallback:
             Iterate after the step, shape ``(B, n)``, with its autograd graph.
         **kwargs
             ``gamma`` and ``theta`` of the step, the detached measurement operator
-            ``A``, the effective weight operator ``W`` (``A`` for classical solvers),
-            ``y``, and model-specific entries such as ``W_recurrent``.
+            ``A``, and the measurements ``y`` (all solvers).
         """
 
 

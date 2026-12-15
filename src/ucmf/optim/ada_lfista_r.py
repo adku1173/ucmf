@@ -6,19 +6,24 @@ learned complex ``c x c`` matrices ``Br1`` (recurrence ``R``) and ``Br2``
 (``weight_mode='matrix_free'``), neither weight is materialized; ``'factored'`` and
 ``'precomputed'`` form both dense weights once per solve and continue as ``AdaLFISTA``.
 ``Br1 = Br2 = I`` recovers FISTA.
+
+The direction is the chain ``r = y - A z``, ``u = R.T @ (C1 @ r)``,
+``(u + offset) / m`` of :mod:`~ucmf.optim.ada_lfista` (see its derivation), with
+``C1`` the active congruence of ``Br1``. Masks restrict ``C1`` before it is composed;
+the full-CSM simplification to the congruence with ``Br1^H Br1`` does not hold then.
 """
 
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_propagation_weight_operator, validate_cmf_operator
+from .weights import make_active_propagation_weight, make_propagation_weight_operator, validate_cmf_operator
 
 import torch
 from torch import nn
 
 
 class _ReducedTwoWeights(FISTA):
-    """Update direction ``(M.T @ y - R.T @ (R @ z)) / m``; ``Br1`` defines ``R``, ``Br2`` ``M``."""
+    """Update direction ``(R.T @ (C1 @ r) + offset) / m``; ``Br1`` defines ``C1``, ``Br2`` ``M``."""
 
     def __init__(self, *, num_mics, nonnegative=True, callbacks=None, r_diag=False, weight_mode='matrix_free'):
         super().__init__(nonnegative=nonnegative, callbacks=callbacks)
@@ -40,21 +45,16 @@ class _ReducedTwoWeights(FISTA):
         """
         validate_cmf_operator(operator, self.num_mics, self.r_diag)
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)
+        recurrent_weight = make_active_propagation_weight(operator, self.Br1_re, self.Br1_im)
         recurrent_operator = make_propagation_weight_operator(operator, self.Br1_re, self.Br1_im, self.weight_mode)
         weight_operator = make_propagation_weight_operator(operator, self.Br2_re, self.Br2_im, self.weight_mode)
-        measurement_term = weight_operator.adjoint(y)
-        m = float(y.shape[1])
+        # Constant per solve, see the docstring of ucmf.optim.ada_lfista.
+        offset = weight_operator.adjoint(y) - recurrent_operator.adjoint(recurrent_weight.forward(y))
 
-        def gradient(x):
-            feedback = recurrent_operator.adjoint(recurrent_operator.forward(x))
-            return (measurement_term - feedback) / m
+        def proxy(r):
+            return recurrent_operator.adjoint(recurrent_weight.forward(r))
 
-        def residual_gradient(x):
-            # The residual is only needed as a controller feature: one extra forward per call.
-            return y - operator.forward(x), gradient(x)
-
-        callback_metadata = {'A': operator, 'W': weight_operator, 'W_recurrent': recurrent_operator, 'y': y}
-        return y, x0, gradient, residual_gradient, callback_metadata
+        return y, x0, operator, proxy, offset, {'A': operator, 'y': y}
 
 
 class AdaLFISTAR(LearnedParams, _ReducedTwoWeights):
@@ -79,7 +79,7 @@ class AdaLFISTAR(LearnedParams, _ReducedTwoWeights):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A``, ``W = M``, and ``W_recurrent = R``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     r_diag : bool, optional
         Whether the CSM diagonal is omitted (default False); must match the operator.
     weight_mode : {'matrix_free', 'factored', 'precomputed'}, optional
@@ -93,7 +93,7 @@ class NA_AdaLFISTAR(NeuralAugmentation, _ReducedTwoWeights):
     """NA-Ada-LFISTA-R: trainable ``Br1_*`` and ``Br2_*``; an LSTM predicts the step parameters.
 
     Same update direction as :class:`AdaLFISTAR`, but the step size and threshold
-    are predicted per sample and iteration from the residual and direction norms,
+    are predicted per sample and iteration from the residual and error-proxy norms,
     see :class:`~ucmf.optim.neural_augmentation.NeuralAugmentation`. Any ``t >= 0``
     is allowed. Call ``init_normalizers`` once before solving. All arguments are
     keyword-only.
@@ -111,7 +111,7 @@ class NA_AdaLFISTAR(NeuralAugmentation, _ReducedTwoWeights):
     nonnegative : bool, optional
         If True (default), constrain the solution to ``x >= 0``.
     callbacks : list of IterationCallback, optional
-        Solver callbacks; end callbacks get the operators ``A``, ``W = M``, and ``W_recurrent = R``.
+        Solver callbacks; end callbacks get the operator ``A`` and ``y``.
     r_diag : bool, optional
         Whether the CSM diagonal is omitted (default False); must match the operator.
     weight_mode : {'matrix_free', 'factored', 'precomputed'}, optional

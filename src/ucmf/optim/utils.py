@@ -210,3 +210,24 @@ def softplus_inverse(value, eps=1e-12):
     """
     value = max(float(value), eps)
     return value + math.log(-math.expm1(-value))
+
+
+def residual(y, operator, x):
+    """Return the residual ``r = y - A x`` of the point ``x``.
+
+    Parameters
+    ----------
+    y : Tensor
+        Measurements of shape ``(B, m)``.
+    operator : LinearOperator
+        Measurement operator ``A``.
+    x : Tensor
+        Point of shape ``(B, n)``.
+
+    Returns
+    -------
+    Tensor
+        Residual of shape ``(B, m)``.
+    """
+    return y - operator.forward(x)
+

@@ -4,8 +4,9 @@ import pytest
 
 pytest.importorskip('ray')
 
+from ucmf.scaling import normalize_operator  # noqa: E402
 from ucmf.train import TrainingResult, incremental, train_model  # noqa: E402
-from ucmf.train.utils import build_model, iterate_batches  # noqa: E402
+from ucmf.train.utils import build_model, build_operator, iterate_batches, prepare_data  # noqa: E402
 
 from configs import training_config  # noqa: E402
 
@@ -207,3 +208,50 @@ def test_na_model_initializes_normalizers(problem):
     model_kwargs = {'gamma_init': 0.3, 'theta_init': 0.01, 'lstm_dim': 5, 'num_measurements': M}
     result = run(problem, model_name='NA_AdaLFISTASW', model_kwargs=model_kwargs)
     assert len(result.history) == STAGES * STEPS
+
+
+NA_KWARGS = {'gamma_init': 0.3, 'theta_init': 0.01, 'lstm_dim': 5, 'num_measurements': M}
+
+
+def initial_feature_statistics(config, y, q, samples):
+    """Mean and population std of the closed-form start features ``(||y||_1 / m, ||D^T y||_1)``."""
+    operator, _ = normalize_operator(build_operator(config))
+    y = prepare_data(config, operator, y, q)[0][samples]
+    features = torch.stack((y.abs().sum(1) / y.shape[1], operator.adjoint(y).abs().sum(1)), dim=1)
+    return features.mean(0), features.std(0, unbiased=False)
+
+
+@pytest.mark.parametrize('subset', [False, True], ids=['all-samples', 'random-subset'])
+def test_na_feature_statistics_come_from_random_training_samples(problem, monkeypatch, subset):
+    """Identity weights at the zero start; with N <= NORMALIZER_SAMPLES, the full training set."""
+    A, y, q = problem
+    config = make_config(A, model_name='NA_AdaLFISTASW', model_kwargs=NA_KWARGS)
+    if subset:
+        monkeypatch.setattr(incremental, 'NORMALIZER_SAMPLES', 5)
+        samples = torch.randperm(N_SAMPLES, generator=torch.Generator().manual_seed(config.seed))[:5]
+    else:
+        samples = torch.arange(N_SAMPLES)
+    state = train_model(config, y_train=y, y_val=y[:4], q_train=q, q_val=q[:4]).state_dict
+    mean, std = initial_feature_statistics(config, y, q, samples)
+    torch.testing.assert_close(state['controller.feature_mean'], mean)
+    torch.testing.assert_close(state['controller.feature_std'], std)
+
+
+def test_na_feature_statistics_leave_batches_and_global_rng_unchanged(problem, monkeypatch):
+    A, y, q = problem
+    config = make_config(A, model_name='NA_AdaLFISTASW', model_kwargs=NA_KWARGS)
+    drawn = []
+
+    def recording_batches(*args):
+        for batch in iterate_batches(*args):
+            drawn.append(batch[0])
+            yield batch
+
+    monkeypatch.setattr(incremental, 'iterate_batches', recording_batches)
+    global_state = torch.random.get_rng_state()
+    train_model(config, y_train=y, y_val=y[:4], q_train=q, q_val=q[:4])
+    assert torch.equal(torch.random.get_rng_state(), global_state)
+    expected = iterate_batches(config, N_SAMPLES)
+    assert len(drawn) == STAGES * STEPS
+    for samples in drawn:
+        torch.testing.assert_close(samples, next(expected)[0])

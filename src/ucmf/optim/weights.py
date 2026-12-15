@@ -57,6 +57,24 @@ def make_weight_operator(operator, B, weight_mode='factored'):
     return _compose_weight(operator, _active_weight(operator, B), weight_mode)
 
 
+def make_active_weight(operator, B):
+    """Build the active auxiliary weight ``B_active = B[rows, rows]`` as an operator.
+
+    Parameters
+    ----------
+    operator : LinearOperator
+        Detached measurement operator ``A``; its ``rows`` select the active block.
+    B : Tensor
+        Auxiliary ``(m, m)`` weight in the full measurement coordinates.
+
+    Returns
+    -------
+    MatrixMult
+        Operator applying ``B_active`` and ``B_active.T``, differentiable in ``B``.
+    """
+    return MatrixMult(_active_weight(operator, B))
+
+
 def _compose_weight(operator, B_active, weight_mode):
     """``W = B_active @ A``, factored or as the dense product (``'precomputed'``)."""
     if weight_mode == 'precomputed':
@@ -115,16 +133,36 @@ def make_propagation_weight_operator(operator, Br_re, Br_im, weight_mode='matrix
         Operator applying ``W = B A`` and ``W.T``, with ``B v = hvec(Br hvec*(v) Br^H)``,
         differentiable in ``Br_re`` and ``Br_im``.
     """
+    weight = make_active_propagation_weight(operator, Br_re, Br_im)
+    if weight_mode == 'matrix_free':
+        return _AuxiliaryOperator(operator, weight)
+    return _compose_weight(operator, weight.dense_matrix(), weight_mode)
+
+
+def make_active_propagation_weight(operator, Br_re, Br_im):
+    """Build the active congruence weight ``B v = hvec(Br hvec*(v) Br^H)`` as an operator.
+
+    Parameters
+    ----------
+    operator : CMFDictionary or CMFPropagation
+        Detached measurement operator ``A``; its ``mics`` select ``Br[mics, mics]``, its
+        ``hvec_rows`` the principal submatrix ``B[hvec_rows, hvec_rows]``.
+    Br_re, Br_im : Tensor
+        Real and imaginary parts of the full ``(c, c)`` auxiliary propagation matrix.
+
+    Returns
+    -------
+    LinearOperator
+        Operator applying the active ``B`` and ``B.T`` without forming ``B``, differentiable
+        in ``Br_re`` and ``Br_im``.
+    """
     validate_tensor(Br_re, name='Br_re', dtype=operator.dtype, device=operator.device)
     validate_tensor(Br_im, name='Br_im', dtype=operator.dtype, device=operator.device)
     Br = torch.complex(Br_re, Br_im)
     mics = operator.mics
     if mics is not None:
         Br = Br[mics.unsqueeze(-1), mics.unsqueeze(-2)]
-    weight = _AuxiliaryPropagationOperator(Br, operator.hvec, operator.hvec_rows)
-    if weight_mode == 'matrix_free':
-        return _AuxiliaryOperator(operator, weight)
-    return _compose_weight(operator, weight.dense_matrix(), weight_mode)
+    return _AuxiliaryPropagationOperator(Br, operator.hvec, operator.hvec_rows)
 
 
 def apply_auxiliary_weight(B, A_tensor):
