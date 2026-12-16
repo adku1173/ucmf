@@ -143,6 +143,24 @@ solution for every problem; physical source strengths are then
 `lam_max.unsqueeze(-1) * to_source(x, u)`. Training applies it by default
 (`data_scaling='equireg'`).
 
+### Coherence
+
+`model.gram_matrix(D)` forms the generalized Gram matrix `G = D^T B^T D` of every solver on the
+active rows of a normalized `D`: `B = I` for ISTA/FISTA, `W` for SW/SWR and `W1^T W1` for LFISTA/R.
+For `y = D x*`, the error proxy is `u = G (x* - z)`. The free functions in `ucmf.optim` give the
+conditions of Ada-LISTA (Aberdam et al., Thm. 2):
+
+```python
+from ucmf.optim import diagonal_deviation, gram_matrix, mutual_coherence
+
+mu = mutual_coherence(gram_matrix(D))  # mutual coherence of D
+G = model.gram_matrix(D)
+mu_bar, eps_d = mutual_coherence(G), diagonal_deviation(G)  # max_{i != j} |G_ij|, max_i |G_ii - 1|
+```
+
+Per-problem operators or masks give per-problem values. `G` is dense: `B` has `m^2` and `G`
+`n^2` entries per problem, so evaluate a large dictionary bank in chunks (`D.select_problems`).
+
 For subsets, use `D.select_rows(...)` or `select_mics(...)` and align `y` with
 `D.rows`; the column norms of the full operator stay valid for `to_source`. `compile_unrolled(model, t_max)` compiles once for all depths. See the
 [architecture guide](docs/architecture.md).
