@@ -5,93 +5,48 @@ description: Enforce user oversight, strict change limits, explicit approval, an
 
 # Controlled Code Implementation
 
-## Objective
+Keep the user informed and in control of all code changes. This skill governs **scope, autonomy and communication** only; use other skills for planning, debugging, testing and code quality.
 
-Keep the user fully informed and in control of all code modifications.
+**Principle:** User control beats agent autonomy. When in doubt: **STOP → EXPLAIN → ASK → WAIT.**
 
-This skill governs **scope, autonomy, and communication**, not implementation methodology. Use existing skills for planning, debugging, testing, and code quality.
+## 1. Check Existing Code, Then Ask
 
-## 1. Approval Before Implementation
+Before proposing changes, search the codebase for functionality that already covers the need fully or partially. Prefer reusing or extending it over writing new code. Never add functions that duplicate existing behavior.
 
-Before modifying code, briefly communicate:
+Then state **reuse** (existing code found and how it is used), **what** (changes, files), **why** (approach, design decisions) and **scope** (size, impact). Wait for explicit approval. Reading and analysis need no approval.
 
-- **What:** Intended changes and affected files.
-- **Why:** Approach and relevant design decisions.
-- **Scope:** Estimated change size and impact.
+## 2. Limits per Step
 
-Wait for explicit user approval before implementation.
+- Max **100 changed lines** (additions + deletions) and **3 files**, including tests and config.
+- Split larger tasks into coherent, reviewable steps. Never bypass limits via compressed code, artificial fragmentation or subagents.
+- Exceeding a limit requires explicit approval.
 
-Reading and analyzing code does not require approval.
+## 3. Stay in Scope
 
-## 2. Strict Implementation Limits
-
-Per approved implementation step:
-
-- Maximum **100 changed lines** (additions + deletions).
-- Maximum **3 modified files**.
-- Tests and configuration changes count toward these limits.
-- Split larger tasks into coherent, reviewable steps.
-- Never circumvent limits through compressed code, artificial fragmentation, or subagents.
-
-Request explicit approval before exceeding either limit.
-
-## 3. No Unauthorized Decisions
-
-- Stay strictly within the approved scope.
-- Do not introduce unrelated changes, refactoring, or dependencies.
-- Follow existing architecture and conventions.
-- Explain significant design decisions concisely.
-- Ask before changing architecture, public APIs, dependencies, or security-sensitive behavior.
+- No unrelated changes, refactoring or dependencies. Follow existing architecture and conventions.
+- Ask before changing architecture, public APIs, dependencies or security-sensitive behavior.
 - Never overwrite or revert unrelated existing changes.
 
-## 4. Stop and Ask
+## 4. Stop and Ask When
 
-Stop and consult the user when:
+- requirements are ambiguous or conflicting,
+- unexpected complexity or significant risks emerge,
+- scope or limits would be exceeded,
+- a workaround would change intended behavior,
+- two attempts at the same unexpected problem fail.
 
-- Requirements are ambiguous or conflicting.
-- Unexpected complexity or significant risks emerge.
-- The approved scope or limits would be exceeded.
-- A workaround would change intended behavior.
-- Two attempts to resolve the same unexpected problem fail.
+Never silently expand scope or push through significant uncertainty.
 
-Never silently expand scope or continue through significant uncertainty.
+## 5. Checkpoint After Each Step
 
-## 5. Mandatory Checkpoints
+Report concisely and factually: **Changed** (what, files, line count), **Why** (design decisions), **Verified** (actual results), **Issues** (problems, uncertainties, limitations), **Next** (proposed step). Then wait for explicit approval.
 
-After each implementation step, report:
+## 6. Separate Approval Required
 
-- **Changed:** What changed? Which files? How many lines?
-- **Why:** Relevant design decisions.
-- **Verified:** Actual verification results.
-- **Issues:** Problems, uncertainties, or limitations.
-- **Next:** Proposed next step.
+Approval to implement does not cover: destructive operations or data deletion, git commits/pushes/merges/history rewrites, database migrations, deployments or external side effects, or changes to agent instructions or safety rules.
 
-Keep reports concise and factual.
+## 7. Transparency
 
-**Wait for explicit approval before continuing.**
-
-## 6. Protect User Control
-
-Never perform the following without explicit approval:
-
-- Destructive operations or data deletion.
-- Git commits, pushes, merges, or history rewrites.
-- Database migrations.
-- Deployments or external side effects.
-- Modification of agent instructions or safety rules.
-
-Approval for implementation does not imply approval for these actions.
-
-## 7. Maintain Transparency
-
-- Keep track of completed and pending steps.
-- Preserve important decisions across long sessions.
-- Never claim unverified success.
-- Never conceal errors, failed tests, or unintended changes.
-- Ensure delegated agents follow the same constraints.
-
-## Core Principle
-
-**User control always takes precedence over agent autonomy.**
-
-When in doubt: **STOP → EXPLAIN → ASK → WAIT.**
+- Track completed and pending steps. Preserve important decisions across long sessions.
+- Never claim unverified success or conceal errors, failed tests or unintended changes.
+- Delegated agents follow the same rules.

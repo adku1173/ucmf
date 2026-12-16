@@ -73,6 +73,11 @@ class _TwoWeights(FISTA):
             raise ValueError(f'{name} must have shape {expected_shape}, got {tuple(B_tensor.shape)}.')
         return B_tensor
 
+    def _gram_weight(self, operator):
+        """``C1.T @ C1`` with the active ``C1`` of ``B1``, see ``ISTA.gram_matrix``."""
+        C1 = make_active_weight(operator, self.B1).dense_matrix()
+        return C1.mT @ C1
+
     def _prepare_update(self, y, x0, operator):
         """Detach the operator and bind the two-matrix update direction for one solve."""
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)

@@ -7,6 +7,7 @@ monitor the iterations and stop them early.
 
 import math
 
+from . import coherence
 from .operator import LinearOperator
 from .utils import (
     default_gamma_from_operator,
@@ -91,6 +92,29 @@ class ISTA(nn.Module):
             ``max(x - thresh, 0)``, not ``max(|x| - thresh, 0)``.
         """
         return F.relu(x - thresh)
+
+    def gram_matrix(self, operator):
+        """Form the generalized Gram matrix ``G = D^T B^T D`` of this solver for a dictionary.
+
+        ``B`` is the active auxiliary weight of the error proxy ``u = D^T B^T r``: the identity
+        for ISTA/FISTA, ``W`` for SW/SWR and ``W_1^T W_1`` for LFISTA/R, each restricted to
+        the active rows before it is composed. See :mod:`ucmf.optim.coherence`.
+
+        Parameters
+        ----------
+        operator : LinearOperator
+            Dictionary ``D`` with unit-norm columns, shared or per problem.
+
+        Returns
+        -------
+        Tensor
+            ``G`` of shape ``(n, n)`` or ``(B, n, n)``, differentiable in the model parameters.
+        """
+        return coherence.gram_matrix(operator, self._gram_weight(operator))
+
+    def _gram_weight(self, operator):
+        """Dense active weight ``B`` of :meth:`gram_matrix`; None for the identity."""
+        return None
 
     def _prepare_update(self, y, x0, operator):
         """Prepare the inputs and the ingredients of the update direction for one solve.

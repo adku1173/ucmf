@@ -10,6 +10,7 @@ from .callbacks import (
     SolutionChangeStopper,
     StepParamCollector,
 )
+from .coherence import diagonal_deviation, gram_matrix, mutual_coherence
 from .compile import compile_unrolled
 from .ista import FISTA, ISTA
 
@@ -29,4 +30,7 @@ __all__ = [
     'SolutionChangeStopper',
     'StepParamCollector',
     'compile_unrolled',
+    'diagonal_deviation',
+    'gram_matrix',
+    'mutual_coherence',
 ]

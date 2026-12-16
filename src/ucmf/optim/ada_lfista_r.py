@@ -38,6 +38,12 @@ class _ReducedTwoWeights(FISTA):
         self.Br2_re = nn.Parameter(torch.eye(num_mics))
         self.Br2_im = nn.Parameter(torch.zeros(num_mics, num_mics))
 
+    def _gram_weight(self, operator):
+        """``C1.T @ C1`` with the active congruence ``C1`` of ``Br1``, see ``ISTA.gram_matrix``."""
+        validate_cmf_operator(operator, self.num_mics, self.r_diag)
+        C1 = make_active_propagation_weight(operator, self.Br1_re, self.Br1_im).dense_matrix()
+        return C1.mT @ C1
+
     def _prepare_update(self, y, x0, operator):
         """Check CMF coordinates, detach the operator and bind the two-weight direction.
 

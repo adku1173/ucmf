@@ -55,6 +55,26 @@ def test_forward_adjoint_and_metadata(operator, matrix):
 
 
 @parametrize_with_cases(OPERATOR, cases=OperatorCases)
+def test_dense_matrix_matches_matrix(operator, matrix):
+    torch.testing.assert_close(operator.dense_matrix(), matrix)
+
+
+@pytest.mark.parametrize('mics', [torch.tensor([4, 0, 2]), torch.tensor([[4, 0, 1], [0, 3, 2], [4, 3, 2]])])
+@parametrize_with_cases(OPERATOR, cases=OperatorCases, has_tag='cmf')
+def test_dense_matrix_of_mic_subset_has_active_rows(operator, matrix, mics):
+    sub = operator.select_mics(mics)
+    expected = per_problem(matrix, sub.rows, dim=0)
+    torch.testing.assert_close(sub.dense_matrix().expand_as(expected), expected)
+
+
+@pytest.mark.parametrize('rows', [torch.tensor([5, 0, 2, 3]), torch.tensor([[0, 2, 5, 1], [1, 2, 3, 4], [4, 0, 1, 3]])])
+@parametrize_with_cases(OPERATOR, cases=OperatorCases, has_tag='rows')
+def test_dense_matrix_of_row_subset_has_active_rows(operator, matrix, rows):
+    expected = per_problem(matrix, rows, dim=0)
+    torch.testing.assert_close(operator.select_rows(rows).dense_matrix().expand_as(expected), expected)
+
+
+@parametrize_with_cases(OPERATOR, cases=OperatorCases)
 def test_column_norms_match_matrix(operator, matrix):
     torch.testing.assert_close(operator.column_norms(), torch.linalg.vector_norm(matrix, dim=-2))
 
