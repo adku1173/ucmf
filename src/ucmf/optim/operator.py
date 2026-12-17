@@ -174,7 +174,7 @@ class MatrixMult(LinearOperator):
         """Multiply by the matrix, see :meth:`LinearOperator.forward`."""
         if self.matrix.ndim == 2:
             return F.linear(x, self.matrix)
-        return torch.bmm(self.matrix, x.unsqueeze(-1)).squeeze(-1)
+        return (self.matrix @ x.unsqueeze(-1)).squeeze(-1)  # leading batch axes of x broadcast
 
     def adjoint(self, r):
         """Multiply by the transposed matrix, see :meth:`LinearOperator.adjoint`."""

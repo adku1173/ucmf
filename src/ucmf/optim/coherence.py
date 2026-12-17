@@ -44,13 +44,23 @@ def gram_matrix(operator, weight=None, *, normalize_diagonal=False):
         If a column norm of ``D`` differs from 1 by more than ``sqrt(eps)`` of its dtype,
         or if normalization is requested and a diagonal entry is zero.
     """
+    D = _dense_dictionary(operator)
+    return _gram(D if weight is None else weight @ D, D, normalize_diagonal)
+
+
+def _dense_dictionary(operator):
+    """Detached dense ``D`` of an operator with unit-norm columns (checked)."""
     D = operator.detached().dense_matrix()
     deviation = (torch.linalg.vector_norm(D, dim=-2) - 1).abs().max()
     if deviation > torch.finfo(D.dtype).eps ** 0.5:
         msg = f'operator must have unit column norms (max deviation {deviation:.1e}); see normalize_operator.'
         raise ValueError(msg)
-    weighted = D if weight is None else weight @ D
-    G = weighted.mT @ D
+    return D
+
+
+def _gram(left, right, normalize_diagonal):
+    """``G = left^T right`` of ``(m, n)`` or ``(B, m, n)`` matrices, optionally row-normalized."""
+    G = left.mT @ right
     if normalize_diagonal:
         diagonal = G.diagonal(dim1=-2, dim2=-1)
         if (diagonal == 0).any():
@@ -105,7 +115,7 @@ def generalized_mutual_coherence(G):
     return mutual_coherence(G)
 
 
-def diagonal_scale(*grams):
+def diagonal_scale(*diagonals):
     """Return the scale ``c = (min + max) / 2`` of the diagonal entries of all Gram matrices.
 
     ``c`` minimizes the diagonal deviation of ``G / c``, see :func:`diagonal_deviation`. A shared
@@ -113,16 +123,17 @@ def diagonal_scale(*grams):
 
     Parameters
     ----------
-    *grams : Tensor
-        Gram matrices of shape ``(n, n)`` or ``(B, n, n)``; ``n`` may differ between them.
+    *diagonals : Tensor
+        Gram diagonals of shape ``(n,)`` or ``(B, n)`` (e.g. ``ISTA.gram_diagonal``, or
+        ``G.diagonal(dim1=-2, dim2=-1)``); ``n`` may differ between them.
 
     Returns
     -------
     Tensor
         Scalar ``c``.
     """
-    diagonals = torch.cat([G.diagonal(dim1=-2, dim2=-1).flatten() for G in grams])
-    return (diagonals.amin() + diagonals.amax()) / 2
+    entries = torch.cat([diagonal.flatten() for diagonal in diagonals])
+    return (entries.amin() + entries.amax()) / 2
 
 
 def diagonal_deviation(G):

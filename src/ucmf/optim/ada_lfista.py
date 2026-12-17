@@ -41,7 +41,7 @@ iteration); with ``'precomputed'``, applying ``C1`` adds one dense ``m x m`` pro
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_active_weight, make_weight_operator
+from .weights import apply_to_columns, make_active_weight, make_weight_operator
 
 import torch
 from torch import nn
@@ -73,10 +73,10 @@ class _TwoWeights(FISTA):
             raise ValueError(f'{name} must have shape {expected_shape}, got {tuple(B_tensor.shape)}.')
         return B_tensor
 
-    def _gram_weight(self, operator):
-        """``C1.T @ C1`` with the active ``C1`` of ``B1``, see ``ISTA.gram_matrix``."""
-        C1 = make_active_weight(operator, self.B1).dense_matrix()
-        return C1.mT @ C1
+    def _gram_factors(self, operator, D):
+        """``(C1 D, C1 D)`` with the active ``C1`` of ``B1``, see ``ISTA._gram_factors``."""
+        C1D = apply_to_columns(make_active_weight(operator, self.B1), D)
+        return C1D, C1D
 
     def _rescale_weights(self, s):
         """``G -> G / s`` and ``M -> M / s``: ``B1 / sqrt(s)``, ``B2 / s``."""

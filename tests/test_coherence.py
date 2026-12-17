@@ -32,13 +32,13 @@ def test_coherence_metrics_of_explicit_gram_matrix():
     torch.testing.assert_close(diagonal_deviation(batched), torch.tensor([0.2, 0.0]))
 
 
-def test_diagonal_scale_spans_all_gram_matrices():
-    G = torch.diag(torch.tensor([2.0, 6.0, 3.0]))
-    torch.testing.assert_close(diagonal_scale(G), torch.tensor(4.0))
-    torch.testing.assert_close(diagonal_deviation(G / diagonal_scale(G)), torch.tensor(0.5))
-    batched = torch.stack((G, 5 * torch.eye(3)))
+def test_diagonal_scale_spans_all_gram_diagonals():
+    diagonal = torch.tensor([2.0, 6.0, 3.0])
+    torch.testing.assert_close(diagonal_scale(diagonal), torch.tensor(4.0))
+    torch.testing.assert_close(diagonal_deviation(torch.diag(diagonal) / diagonal_scale(diagonal)), torch.tensor(0.5))
+    batched = torch.stack((diagonal, torch.full((3,), 5.0)))
     torch.testing.assert_close(diagonal_scale(batched), torch.tensor(4.0))
-    torch.testing.assert_close(diagonal_scale(G, torch.diag(torch.tensor([1.0, 4.0]))), torch.tensor(3.5))
+    torch.testing.assert_close(diagonal_scale(diagonal, torch.tensor([1.0, 4.0])), torch.tensor(3.5))
 
 
 def test_generalized_mutual_coherence_of_unit_diagonal_cross_gram_matrix():
@@ -108,6 +108,26 @@ def test_initial_generalized_coherence_is_mutual_coherence(spec, operator, y, x0
 @parametrize_with_cases(SPEC, cases=ModelCases, has_tag='dense')
 def test_initial_generalized_coherence_is_mutual_coherence_for_dense_row_subsets(spec, operator, y, x0):
     assert_initial_gram_matrix_is_dictionary_gram(spec, operator)
+
+
+def assert_gram_diagonal_is_diagonal_of_gram_matrix(spec, operator):
+    D, _ = normalize_operator(operator)
+    model = perturb_weights(build_model(spec, r_diag_of(D)))
+    with torch.no_grad():
+        torch.testing.assert_close(model.gram_diagonal(D), model.gram_matrix(D).diagonal(dim1=-2, dim2=-1))
+
+
+@parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='cmf')
+@parametrize_with_cases(SPEC, cases=ModelCases)
+def test_gram_diagonal_is_diagonal_of_gram_matrix(spec, operator, y, x0):
+    """Retained or removed diagonal, microphone subsets and CV row masks, nonidentity weights."""
+    assert_gram_diagonal_is_diagonal_of_gram_matrix(spec, operator)
+
+
+@parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='rows')
+@parametrize_with_cases(SPEC, cases=ModelCases, has_tag='dense')
+def test_gram_diagonal_is_diagonal_of_gram_matrix_for_dense_row_subsets(spec, operator, y, x0):
+    assert_gram_diagonal_is_diagonal_of_gram_matrix(spec, operator)
 
 
 def assert_rescale_divides_gram_matrix_and_keeps_iterates(spec, operator, y, x0):

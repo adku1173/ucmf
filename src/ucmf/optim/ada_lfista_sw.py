@@ -19,7 +19,7 @@ with Nesterov momentum. Neither ``lam`` nor ``gamma`` are passed to
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_active_weight, make_weight_operator
+from .weights import apply_to_columns, make_active_weight, make_weight_operator
 
 import torch
 from torch import nn
@@ -43,9 +43,9 @@ class _SingleWeight(FISTA):
             raise ValueError(f'B must have shape {expected_shape}, got {tuple(B_tensor.shape)}.')
         self.B = nn.Parameter(B_tensor)
 
-    def _gram_weight(self, operator):
-        """Active ``B``, see ``ISTA.gram_matrix``."""
-        return make_active_weight(operator, self.B).dense_matrix()
+    def _gram_factors(self, operator, D):
+        """``(B D, D)`` with the active ``B``, see ``ISTA._gram_factors``."""
+        return apply_to_columns(make_active_weight(operator, self.B), D), D
 
     def _rescale_weights(self, s):
         """``G -> G / s``: ``B / s``."""

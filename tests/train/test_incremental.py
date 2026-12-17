@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip('ray')
 
+from ucmf.optim import diagonal_scale  # noqa: E402
 from ucmf.scaling import normalize_operator  # noqa: E402
 from ucmf.train import TrainingResult, incremental, train_model  # noqa: E402
 from ucmf.train.utils import build_model, build_operator, iterate_batches, prepare_data  # noqa: E402
@@ -119,7 +120,17 @@ def test_new_layer_starts_from_its_predecessor(problem, monkeypatch):
         trained = result.state_dict[key]
         assert trained[0] != initial[key][0]  # layer 1 was trained in stage 1
         assert trained[1] == trained[0]  # layer 2 starts from layer 1
-        assert trained[2] == initial[key][2]  # later layers keep their initialization
+    assert result.state_dict['_theta'][2] == initial['_theta'][2]  # later layers: rescaling changes only gamma
+
+
+def test_trained_model_has_gram_scale_one(problem):
+    config = make_config(problem[0], learning_rate=0.5)  # large rate: the weight scale drifts
+    model = build_model(config)
+    model.load_state_dict(run(problem, learning_rate=0.5).state_dict)
+    operator, _ = normalize_operator(build_operator(config))
+    with torch.no_grad():
+        scale = diagonal_scale(model.gram_diagonal(operator))
+    torch.testing.assert_close(scale, torch.tensor(1.0, dtype=torch.float64))
 
 
 def test_batches_are_full_and_without_replacement_per_epoch():
