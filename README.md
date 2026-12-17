@@ -151,12 +151,23 @@ For `y = D x*`, the error proxy is `u = G (x* - z)`. The free functions in `ucmf
 conditions of Ada-LISTA (Aberdam et al., Thm. 2):
 
 ```python
-from ucmf.optim import diagonal_deviation, gram_matrix, mutual_coherence
+from ucmf.optim import diagonal_deviation, generalized_mutual_coherence, gram_matrix, mutual_coherence
 
 mu = mutual_coherence(gram_matrix(D))  # mutual coherence of D
 G = model.gram_matrix(D)
 mu_bar, eps_d = mutual_coherence(G), diagonal_deviation(G)  # max_{i != j} |G_ij|, max_i |G_ii - 1|
 ```
+
+To measure coupling relative to each atom's own response after training:
+
+```python
+G_relative = model.gram_matrix(D, normalize_diagonal=True)
+mu_relative = generalized_mutual_coherence(G_relative)
+```
+
+`normalize_diagonal=True` divides row `i` by `G_ii` (also available on the free `gram_matrix`
+function). It raises `ValueError` for a zero diagonal entry and leaves the solver unchanged.
+Without this option, `gram_matrix` returns the raw matrix of the error proxy.
 
 Per-problem operators or masks give per-problem values. `G` is dense: `B` has `m^2` and `G`
 `n^2` entries per problem, so evaluate a large dictionary bank in chunks (`D.select_problems`).

@@ -93,7 +93,7 @@ class ISTA(nn.Module):
         """
         return F.relu(x - thresh)
 
-    def gram_matrix(self, operator):
+    def gram_matrix(self, operator, *, normalize_diagonal=False):
         """Form the generalized Gram matrix ``G = D^T B^T D`` of this solver for a dictionary.
 
         ``B`` is the active auxiliary weight of the error proxy ``u = D^T B^T r``: the identity
@@ -104,13 +104,21 @@ class ISTA(nn.Module):
         ----------
         operator : LinearOperator
             Dictionary ``D`` with unit-norm columns, shared or per problem.
+        normalize_diagonal : bool, optional
+            Divide each row by its diagonal entry for relative coupling. The default False
+            returns the raw Gram matrix of the error proxy.
 
         Returns
         -------
         Tensor
             ``G`` of shape ``(n, n)`` or ``(B, n, n)``, differentiable in the model parameters.
+
+        Raises
+        ------
+        ValueError
+            If normalization is requested and a diagonal entry is zero.
         """
-        return coherence.gram_matrix(operator, self._gram_weight(operator))
+        return coherence.gram_matrix(operator, self._gram_weight(operator), normalize_diagonal=normalize_diagonal)
 
     def _gram_weight(self, operator):
         """Dense active weight ``B`` of :meth:`gram_matrix`; None for the identity."""

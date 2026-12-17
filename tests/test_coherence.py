@@ -1,7 +1,7 @@
 """Mutual coherence and the generalized Gram matrix ``G = D^T B^T D`` of every model (issue #8)."""
 
-from ucmf.optim import diagonal_deviation, gram_matrix, mutual_coherence
-from ucmf.optim.operator import CMFDictionary, CMFPropagation
+from ucmf.optim import diagonal_deviation, generalized_mutual_coherence, gram_matrix, mutual_coherence
+from ucmf.optim.operator import CMFDictionary, CMFPropagation, MatrixMult
 from ucmf.optim.utils import residual
 from ucmf.scaling import normalize_operator
 
@@ -26,6 +26,39 @@ def test_coherence_metrics_of_explicit_gram_matrix():
     torch.testing.assert_close(diagonal_deviation(batched), torch.tensor([0.2, 0.0]))
 
 
+def test_generalized_mutual_coherence_of_unit_diagonal_cross_gram_matrix():
+    G = torch.tensor([[1.0, -0.5], [0.2, 1.0]])
+    torch.testing.assert_close(generalized_mutual_coherence(G), torch.tensor(0.5))
+    batched = torch.stack((G, torch.eye(2)))
+    torch.testing.assert_close(generalized_mutual_coherence(batched), torch.tensor([0.5, 0.0]))
+
+
+def test_generalized_mutual_coherence_requires_unit_diagonal():
+    G = torch.tensor([[1.0, 0.5], [0.2, -1.0]])
+    with pytest.raises(ValueError, match='unit diagonal'):
+        generalized_mutual_coherence(G)
+    with pytest.raises(ValueError, match='unit diagonal'):
+        generalized_mutual_coherence(torch.stack((torch.eye(2), G)))
+
+
+def test_gram_matrix_normalizes_rows_per_problem():
+    D = MatrixMult(torch.eye(2))
+    weight = torch.tensor([[[1.0, 0.4], [0.4, 2.0]], [[-2.0, 1.0], [1.0, 4.0]]])
+    raw = gram_matrix(D, weight)
+    normalized = gram_matrix(D, weight, normalize_diagonal=True)
+    torch.testing.assert_close(raw, weight)
+    torch.testing.assert_close(normalized, torch.tensor([[[1.0, 0.4], [0.2, 1.0]], [[1.0, -0.5], [0.25, 1.0]]]))
+    torch.testing.assert_close(generalized_mutual_coherence(normalized), torch.tensor([0.4, 0.5]))
+
+
+def test_gram_matrix_cannot_normalize_zero_diagonal_entry():
+    D = MatrixMult(torch.eye(2))
+    weight = torch.tensor([[1.0, 0.4], [0.4, 0.0]])
+    torch.testing.assert_close(gram_matrix(D, weight), weight)
+    with pytest.raises(ValueError, match='zero diagonal entry'):
+        gram_matrix(D, weight, normalize_diagonal=True)
+
+
 @parametrize_with_cases(SPEC, cases=ModelCases)
 def test_gram_matrix_requires_unit_column_norms(spec):
     H = torch.randn(NUM_MICS, NUM_SOURCES, dtype=torch.complex128, generator=torch.Generator().manual_seed(5))
@@ -45,7 +78,7 @@ def assert_initial_gram_matrix_is_dictionary_gram(spec, operator):
     A = D.dense_matrix().detach()
     expected = A.mT @ A
     torch.testing.assert_close(G, expected)
-    torch.testing.assert_close(mutual_coherence(G), mutual_coherence(gram_matrix(D)))
+    torch.testing.assert_close(generalized_mutual_coherence(G), mutual_coherence(gram_matrix(D)))
     torch.testing.assert_close(diagonal_deviation(G), torch.zeros_like(diagonal_deviation(G)), rtol=0, atol=1e-12)
 
 
@@ -95,6 +128,8 @@ def test_weights_from_reduced_matrix_give_closed_form_without_masks(spec, operat
         A = H / torch.linalg.vector_norm(H, dim=-2, keepdim=True)
         expected = (A.mH @ Wt.mH @ Wt @ A).abs().square().mT
         torch.testing.assert_close(model.gram_matrix(D), expected)
+        normalized = expected / expected.diagonal(dim1=-2, dim2=-1).unsqueeze(-1)
+        torch.testing.assert_close(model.gram_matrix(D, normalize_diagonal=True), normalized)
 
 
 @parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='cmf')
