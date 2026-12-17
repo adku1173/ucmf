@@ -89,6 +89,10 @@ class TrainingConfig:
         Seed of the batch-sampling generator on the configured device.
     grad_clip_norm : float or None
         Max gradient norm; None (default) disables clipping.
+    gram_rescaling : bool
+        If True (default), ``LearnedParams`` models are rescaled to Gram scale ``c = 1`` at the
+        end of every stage, with one ``c`` over all dictionaries of a bank; see
+        :func:`~ucmf.train.train_model`.
     device : str
         Torch device string ('cpu', 'cuda', ...); model and data are moved there.
     precision : str
@@ -115,6 +119,7 @@ class TrainingConfig:
     val_every: int = 1
     seed: int = 0
     grad_clip_norm: float | None = None
+    gram_rescaling: bool = True
     device: str = 'cuda'
     precision: str = 'float32'
     compile: bool = True

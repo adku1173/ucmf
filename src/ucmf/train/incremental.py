@@ -67,10 +67,10 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
     In :class:`~ucmf.optim.learned_params.LearnedParams` models, the step size can be absorbed
     into the auxiliary weight ``B``: ``gamma_k D^T B^T = D^T (gamma_k B)^T``. Training may thus
     scale ``B`` instead of learning ``gamma`` (Adam lets this scale drift), and the diagonal of
-    the Gram matrix ``G = D^T B^T D`` deviates from 1. Without a dictionary bank, these models
-    are therefore rescaled at the end of every stage to Gram scale ``c = 1`` (see
-    :func:`~ucmf.optim.coherence.diagonal_scale` and ``LearnedParams.rescale``); their output
-    stays unchanged.
+    the Gram matrix ``G = D^T B^T D`` deviates from 1. With ``config.gram_rescaling``, these
+    models are therefore rescaled at the end of every stage to Gram scale ``c = 1``, one ``c``
+    over all dictionaries of a bank (see :func:`~ucmf.optim.coherence.diagonal_scale` and
+    ``LearnedParams.rescale``); their output stays unchanged.
 
     A step with a non-finite loss or gradient norm is rejected (as in FA2026): the model
     returns to the stage's best state so far and Adam restarts with fresh moments, the
@@ -169,7 +169,7 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
             ray_report(metrics)
             last = perf_counter()  # bookkeeping counts toward the next train_seconds
         model.load_state_dict(best_state)
-        if isinstance(model, LearnedParams) and index_train is None:
+        if config.gram_rescaling and isinstance(model, LearnedParams):
             with torch.no_grad():
                 model.rescale(diagonal_scale(model.gram_diagonal(operator)))
             copy_state(best_state, model)  # the returned state

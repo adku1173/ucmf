@@ -123,14 +123,16 @@ def test_new_layer_starts_from_its_predecessor(problem, monkeypatch):
     assert result.state_dict['_theta'][2] == initial['_theta'][2]  # later layers: rescaling changes only gamma
 
 
-def test_trained_model_has_gram_scale_one(problem):
-    config = make_config(problem[0], learning_rate=0.5)  # large rate: the weight scale drifts
+@pytest.mark.parametrize('gram_rescaling', [True, False])
+def test_gram_rescaling_sets_gram_scale_one(problem, gram_rescaling):
+    settings = {'learning_rate': 0.5, 'gram_rescaling': gram_rescaling}  # large rate: the weight scale drifts
+    config = make_config(problem[0], **settings)
     model = build_model(config)
-    model.load_state_dict(run(problem, learning_rate=0.5).state_dict)
+    model.load_state_dict(run(problem, **settings).state_dict)
     operator, _ = normalize_operator(build_operator(config))
     with torch.no_grad():
         scale = diagonal_scale(model.gram_diagonal(operator))
-    torch.testing.assert_close(scale, torch.tensor(1.0, dtype=torch.float64))
+    assert torch.isclose(scale, torch.tensor(1.0, dtype=torch.float64)) == gram_rescaling
 
 
 def test_batches_are_full_and_without_replacement_per_epoch():
