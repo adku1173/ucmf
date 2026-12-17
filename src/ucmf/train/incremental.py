@@ -9,6 +9,7 @@ collected in the returned :class:`~ucmf.train.result.TrainingResult`.
 from functools import partial
 from time import perf_counter
 
+from ..optim.learned_params import LearnedParams
 from ..optim.neural_augmentation import NeuralAugmentation
 from ..scaling import normalize_operator
 from .objectives import build_loss, nmse_loss
@@ -41,7 +42,9 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
     """Train an unfolded solver incrementally over stages ``t = 1..config.stages``.
 
     Stage ``t`` runs ``config.steps_per_stage`` Adam steps at solver depth ``t`` and
-    restores the stage's best state by validation loss (as in FA2026). The model
+    restores the stage's best state by validation loss (as in FA2026). For models with
+    per-iteration step parameters (:class:`~ucmf.optim.learned_params.LearnedParams`),
+    layer ``t`` starts stage ``t`` from the step size and threshold of layer ``t - 1``. The model
     solves with the column-normalized operator ``D = A U^-1``; supervised losses map its
     output back to source strengths, see :mod:`ucmf.scaling`. With
     ``config.data_scaling='equireg'``, measurements and targets are divided per sample
@@ -109,6 +112,10 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
 
     for stage in range(1, config.stages + 1):
         optimizer = build_optimizer(config, model)
+        if stage > 1 and isinstance(model, LearnedParams):  # warm start: layer `stage` starts from its predecessor
+            with torch.no_grad():
+                for parameter in (model._gamma, model._theta):
+                    parameter[stage - 1] = parameter[stage - 2]
         copy_state(best_state, model)  # fallback if no validation point of this stage is finite
         stage_best_val_loss = float('inf')
         for step in range(1, config.steps_per_stage + 1):

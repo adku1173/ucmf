@@ -98,6 +98,30 @@ def test_nonfinite_step_is_rejected_and_restores_the_stage_best(problem, monkeyp
     assert all(torch.isfinite(value).all() for value in result.state_dict.values())
 
 
+def test_new_layer_starts_from_its_predecessor(problem, monkeypatch):
+    """Every step of stage 2 is rejected, so layer 2 keeps its warm start from layer 1."""
+    build_loss = incremental.build_loss
+
+    def faulty_build_loss(config):
+        objective = build_loss(config)
+
+        def faulty(solve, y, q, t, *args):
+            loss = objective(solve, y, q, t, *args)
+            return loss * float('nan') if torch.is_grad_enabled() and t == 2 else loss
+
+        return faulty
+
+    monkeypatch.setattr(incremental, 'build_loss', faulty_build_loss)
+    result = run(problem)
+    assert [entry['rejected_steps'] for entry in result.history] == [0, 0, 0, 1, 1, 1]
+    initial = build_model(make_config(problem[0])).state_dict()
+    for key in ('_gamma', '_theta'):
+        trained = result.state_dict[key]
+        assert trained[0] != initial[key][0]  # layer 1 was trained in stage 1
+        assert trained[1] == trained[0]  # layer 2 starts from layer 1
+        assert trained[2] == initial[key][2]  # later layers keep their initialization
+
+
 def test_batches_are_full_and_without_replacement_per_epoch():
     config = make_config(torch.eye(M, dtype=torch.float64), batch_size=5)
     batches = iterate_batches(config, N_SAMPLES)
