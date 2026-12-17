@@ -1,12 +1,13 @@
-"""Runtime of ucmf's torch ISTA/FISTA versus PyLops ISTA/FISTA for CMF.
+"""Runtime of ucmf's torch FISTA versus PyLops FISTA for CMF.
 
 Solves the three-source CMF problem of ``sparse_recovery.py`` (third-octave
-band at 8 kHz) with a fixed number of iterations and without early stopping.
-PyLops has no non-negativity constraint, so all solvers solve the same
-unconstrained problem (``nonnegative=False``). Only the time spent inside the
-solvers is measured (including step-size computation and data transfer);
-CSM computation and dictionary assembly are excluded. CPU solvers run single-
-and multi-threaded, ucmf additionally on CUDA if available.
+band at 8 kHz) with Acoular's ``FISTALassoSolver`` and a fixed number of iterations
+without early stopping, once with the ``'ucmf'`` backend and once with PyLops.
+PyLops has no non-negativity constraint, so both solve the same unconstrained
+problem (``nonnegative=False``). Only the time spent inside the solvers is measured
+(including step-size computation and data transfer); CSM computation and dictionary
+assembly are excluded. CPU solvers run single- and multi-threaded, ucmf additionally
+on CUDA if available.
 
 Run from the repository root: uv run python examples/benchmark_solvers.py
 """
@@ -15,44 +16,41 @@ import time
 from pathlib import Path
 
 import acoular as ac
-from acoular.solvers import L1RegularizedLeastSquaresProblem, LeastSquaresSolver, SolverBase, SolverOutput
+from acoular.solvers import (
+    FISTALassoSolver,
+    L1RegularizedLeastSquaresProblem,
+    LeastSquaresSolver,
+    SolverBase,
+    register_solver_backend,
+)
+from acoular.solvers.backends.pylops_backends import pylops_fista_lasso_backend
 
-from ucmf.acoular import FISTATorchSolver, ISTATorchSolver
-from ucmf.optim.operator import MatrixMult as TorchMatrixMult
+import ucmf.acoular  # noqa: F401  # registers backend='ucmf' for FISTALassoSolver
+from ucmf.optim.operator import MatrixMult
 from ucmf.optim.utils import default_gamma_from_operator
 
 import numpy as np
 import torch
-from pylops import MatrixMult
-from pylops.optimization.sparsity import fista, ista
 from threadpoolctl import threadpool_limits
-from traits.api import Callable, Float, Instance, Int
+from traits.api import Float, Instance
 
 N_ITER = 1000
 ac.config.global_caching = 'none'
 
 
-class PylopsSolver(LeastSquaresSolver):
-    """PyLops ISTA/FISTA for the ucmf objective without early stopping.
+def pylops_ucmf_step_backend(dictionary, data, alpha, nonnegative, n_iter, backend_kwargs):
+    """PyLops FISTA with ucmf's default step size and without early stopping.
 
-    PyLops minimizes ``||y - A x||² + eps ||x||₁``. With ``eps = 2 m lam`` this
-    matches ``||y - A x||² / (2 m) + lam ||x||₁`` for ``lam = alpha * unit_mult``.
-    PyLops' step ``x + a A.T (y - A x)`` with threshold ``eps a / 2`` equals the
-    ucmf step ``x + gamma A.T (y - A x) / m`` with threshold ``gamma lam`` for
-    ``a = gamma / m``. Both use ucmf's default ``gamma``, so the iterates agree.
+    PyLops' step ``x + a A.T (y - A x)`` with threshold ``eps a / 2`` equals the ucmf
+    step ``x + gamma A.T (y - A x) / m`` with threshold ``gamma alpha`` for
+    ``a = gamma / m`` (the PyLops backend sets ``eps = 2 m alpha``), so both run
+    identical iterations.
     """
+    step = float(default_gamma_from_operator(MatrixMult(torch.from_numpy(dictionary)))) / dictionary.shape[0]
+    return pylops_fista_lasso_backend(dictionary, data, alpha, nonnegative, n_iter, {'alpha': step, 'tol': 0.0})
 
-    algorithm = Callable()
-    n_iter = Int()
 
-    def solve(self, problem, dictionary_matrix, data, start_value=None):
-        m = dictionary_matrix.shape[0]
-        eps = 2 * m * problem.alpha * problem.unit_mult
-        step = float(default_gamma_from_operator(TorchMatrixMult(torch.from_numpy(dictionary_matrix)))) / m
-        x, _, _ = self.algorithm(
-            Op=MatrixMult(dictionary_matrix), y=data, niter=self.n_iter, eps=eps, alpha=step, tol=0.0
-        )
-        return SolverOutput(solution=x)
+register_solver_backend('fista_lasso', 'pylops_ucmf_step', pylops_ucmf_step_backend, dependency='pylops')
 
 
 class TimedSolver(LeastSquaresSolver):
@@ -61,9 +59,9 @@ class TimedSolver(LeastSquaresSolver):
     solver = Instance(SolverBase)
     elapsed = Float(0.0)
 
-    def solve(self, problem, dictionary_matrix, data, start_value=None):
+    def solve(self, problem, dictionary, data):
         start = time.perf_counter()
-        output = self.solver.solve(problem, dictionary_matrix, data, start_value)
+        output = self.solver.solve(problem, dictionary, data)
         self.elapsed += time.perf_counter() - start
         return output
 
@@ -83,9 +81,9 @@ rg = ac.RectGrid(x_min=-0.2, x_max=0.2, y_min=-0.2, y_max=0.2, z=-0.3, increment
 st = ac.SteeringVector(grid=rg, mics=mg)
 
 
-def run(solver):
+def run(backend, **backend_kwargs):
     """Return the solver time and the CMF map of the third-octave band at 8 kHz."""
-    timed = TimedSolver(solver=solver)
+    timed = TimedSolver(solver=FISTALassoSolver(backend=backend, n_iter=N_ITER, backend_kwargs=backend_kwargs))
     problem = L1RegularizedLeastSquaresProblem(
         solver=timed, alpha=1e-9, nonnegative=False, dictionary_scaling='unit_l2'
     )
@@ -94,33 +92,22 @@ def run(solver):
     return timed.elapsed, result
 
 
-num_threads = torch.get_num_threads()
-cpu_solvers = {
-    'PyLops': {
-        'ISTA': PylopsSolver(algorithm=ista, n_iter=N_ITER),
-        'FISTA': PylopsSolver(algorithm=fista, n_iter=N_ITER),
-    },
-    'ucmf CPU float64': {'ISTA': ISTATorchSolver(n_iter=N_ITER), 'FISTA': FISTATorchSolver(n_iter=N_ITER)},
-}
 results = {}
-for threads in (1, num_threads):
+for threads in (1, torch.get_num_threads()):
     torch.set_num_threads(threads)
     with threadpool_limits(limits=threads, user_api='blas'):
-        for name, solvers in cpu_solvers.items():
-            for algorithm, solver in solvers.items():
-                results[algorithm, name, threads] = run(solver)
+        results['PyLops', threads] = run('pylops_ucmf_step')
+        results['ucmf CPU float64', threads] = run('ucmf')
 
 if torch.cuda.is_available():
     for precision in ('float64', 'float32'):
-        run(FISTATorchSolver(n_iter=1, device='cuda', precision=precision))  # CUDA/cuSOLVER initialization
-        for algorithm, solver_type in (('ISTA', ISTATorchSolver), ('FISTA', FISTATorchSolver)):
-            solver = solver_type(n_iter=N_ITER, device='cuda', precision=precision)
-            results[algorithm, f'ucmf CUDA {precision}', '-'] = run(solver)
+        run('ucmf', device='cuda', precision=precision)  # CUDA/cuSOLVER initialization
+        results[f'ucmf CUDA {precision}', '-'] = run('ucmf', device='cuda', precision=precision)
 
-print(f'{N_ITER} iterations per frequency bin')
-print('| Algorithm | Implementation | Threads | Time [s] | Speed-up vs. PyLops (1 thread) | Rel. diff. to PyLops |')
-print('|---|---|---|---|---|---|')
-for (algorithm, name, threads), (elapsed, result) in results.items():
-    reference_time, reference = results[algorithm, 'PyLops', 1]
+reference_time, reference = results['PyLops', 1]
+print(f'{N_ITER} FISTA iterations per frequency bin')
+print('| Implementation | Threads | Time [s] | Speed-up vs. PyLops (1 thread) | Rel. diff. to PyLops |')
+print('|---|---|---|---|---|')
+for (name, threads), (elapsed, result) in results.items():
     difference = np.linalg.norm(result - reference) / np.linalg.norm(reference)
-    print(f'| {algorithm} | {name} | {threads} | {elapsed:.2f} | {reference_time / elapsed:.1f}x | {difference:.1e} |')
+    print(f'| {name} | {threads} | {elapsed:.2f} | {reference_time / elapsed:.1f}x | {difference:.1e} |')

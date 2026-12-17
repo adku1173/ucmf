@@ -58,19 +58,74 @@ result = train_model(config, y_train=y_train, y_val=y_val, q_train=q_train, q_va
 
 ## Acoular integration
 
-```python
-import acoular as ac  # import before ucmf or NumPy
-from acoular.solvers import L1RegularizedLeastSquaresProblem
-from ucmf.acoular import FISTATorchSolver  # or ISTATorchSolver
+Acoular's solvers dispatch to registered *backend functions*. A backend function solves one
+frequency bin of the scaled problem and is registered for a solver family. For
+`FISTALassoSolver` (family `'fista_lasso'`), Acoular calls it with the scaled dictionary and data,
+`alpha` (already multiplied by the zero threshold), `nonnegative`, the solver's `n_iter` and a
+copy of its `backend_kwargs`, and expects a `SolverOutput`: the `solution` plus an optional
+`info` dict with backend diagnostics. A minimal ucmf FISTA backend that stops early via
+`SolutionChangeStopper` and reports its iteration count in `info`:
 
+```python
+import acoular as ac
+from acoular.solvers import SolverOutput, register_solver_backend
+import torch
+from ucmf import FISTA
+from ucmf.optim import SolutionChangeStopper
+from ucmf.optim.operator import MatrixMult
+
+def my_fista_backend(dictionary, data, alpha, nonnegative, n_iter, backend_kwargs):
+    stopper = SolutionChangeStopper(tol=backend_kwargs.get('tol', 1e-6))  # checks every 100 steps
+    operator = MatrixMult(torch.as_tensor(dictionary))
+    with torch.no_grad():  # objective ||y - A x||² / (2 m) + alpha ||x||₁ equals Acoular's
+        fista = FISTA(nonnegative=nonnegative, callbacks=[stopper])
+        x = fista(torch.as_tensor(data), t=n_iter, operator=operator, lam=alpha)
+    info = {'num_steps': stopper.num_steps, 'converged': stopper.converged}
+    return SolverOutput(solution=x[0].cpu().numpy(), info=info)
+
+register_solver_backend('fista_lasso', 'my_fista', my_fista_backend, dependency='torch')
+```
+
+The backend is selected by name, so switching to PyLops only needs `solver.backend = 'pylops'`
+(`backend_kwargs` and `info` keys are backend-specific). `n_iter` and `backend_kwargs` are part
+of the solver digest:
+
+```python
+from acoular.solvers import FISTALassoSolver, L1RegularizedLeastSquaresProblem
+
+solver = FISTALassoSolver(backend='my_fista', n_iter=5000, backend_kwargs={'tol': 1e-5})
 problem = L1RegularizedLeastSquaresProblem(
-    solver=FISTATorchSolver(device='cuda'), alpha=1e-9, dictionary_scaling='unit_l2',
+    solver=solver, alpha=1e-3, nonnegative=True, dictionary_scaling='unit_l2'
 )
 bf = ac.BeamformerCMF(freq_data=ps, steer=st, problem=problem)  # frequency data and steering vector
 ```
 
-**Example:** `uv run python examples/sparse_recovery.py` compares LassoLars, ISTA, and FISTA on
-[three sources](docs/images/three_sources_cmf.png) (CUDA required).
+`problem.solve(dictionary, data)` returns the `SolverOutput` of one frequency bin. For a
+beamformer, Acoular keeps the `info` per frequency index if collection is enabled (a private
+trait; with caching, bins loaded from the cache are not solved and have no `info`). This shows
+which bins hit `n_iter` before converging:
+
+```python
+ac.config.global_caching = 'none'
+bf._collect_solver_info = True
+Lm = ac.L_p(bf.synthetic(8000, 3))
+for i, info in sorted(bf._solver_info.items()):
+    print(f"{ps.fftfreq()[i]:.0f} Hz: {info['num_steps']} steps, converged={info['converged']}")
+# three sources of examples/sparse_recovery.py:
+# 7200 Hz: 2900 steps, converged=True
+# 7600 Hz: 2400 steps, converged=True ...
+```
+
+`import ucmf.acoular` registers such a backend as `'ucmf'`
+([`src/ucmf/acoular.py`](src/ucmf/acoular.py)). Its `backend_kwargs` are `device`, `precision`
+(`'float64'` or `'float32'`), a warm start `x0`, and early-stopping options of
+`SolutionChangeStopper` (`tol`, `check_every`, ...).
+
+**Example:** `uv run python examples/sparse_recovery.py` compares LassoLars with `FISTALassoSolver`
+using the registered `'ucmf'` backend on three sources and writes the source maps to
+`docs/images/three_sources_cmf.png` (CUDA required for the `'ucmf'` backend):
+
+![Source maps of three sources solved with LassoLars and FISTA via the ucmf backend](docs/images/three_sources_cmf.png)
 
 **Benchmarks:** [PyLops comparison](docs/benchmarks/solvers.md) · [CMF operators](docs/benchmarks/operators.md) · [Training](docs/benchmarks/training.md)
 

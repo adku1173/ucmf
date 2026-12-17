@@ -15,19 +15,23 @@ Before proposing changes, search the codebase for functionality that already cov
 
 Then state **reuse** (existing code found and how it is used), **what** (changes, files), **why** (approach, design decisions) and **scope** (size, impact). Wait for explicit approval. Reading and analysis need no approval.
 
-## 2. Limits per Step
+## 2. Remove, Don't Just Add
+
+Better code is not necessarily longer code, especially when no real functionality is added. With every change, check what can be removed or simplified: code made obsolete or dead by the change, poorly written code it touches, and docstrings or comments that are outdated, no longer serve a purpose or only repeat what the code says. Include such removals in the proposal. Report removal candidates outside the current scope instead of silently deleting them.
+
+## 3. Limits per Step
 
 - Max **100 changed lines** (additions + deletions) and **3 files**, including tests and config.
 - Split larger tasks into coherent, reviewable steps. Never bypass limits via compressed code, artificial fragmentation or subagents.
 - Exceeding a limit requires explicit approval.
 
-## 3. Stay in Scope
+## 4. Stay in Scope
 
 - No unrelated changes, refactoring or dependencies. Follow existing architecture and conventions.
 - Ask before changing architecture, public APIs, dependencies or security-sensitive behavior.
 - Never overwrite or revert unrelated existing changes.
 
-## 4. Stop and Ask When
+## 5. Stop and Ask When
 
 - requirements are ambiguous or conflicting,
 - unexpected complexity or significant risks emerge,
@@ -37,15 +41,15 @@ Then state **reuse** (existing code found and how it is used), **what** (changes
 
 Never silently expand scope or push through significant uncertainty.
 
-## 5. Checkpoint After Each Step
+## 6. Checkpoint After Each Step
 
-Report concisely and factually: **Changed** (what, files, line count), **Why** (design decisions), **Verified** (actual results), **Issues** (problems, uncertainties, limitations), **Next** (proposed step). Then wait for explicit approval.
+Report concisely and factually: **Changed** (what, files, line count), **Removed** (obsolete code, docstrings, comments), **Why** (design decisions), **Verified** (actual results), **Issues** (problems, uncertainties, limitations), **Next** (proposed step). Then wait for explicit approval.
 
-## 6. Separate Approval Required
+## 7. Separate Approval Required
 
 Approval to implement does not cover: destructive operations or data deletion, git commits/pushes/merges/history rewrites, database migrations, deployments or external side effects, or changes to agent instructions or safety rules.
 
-## 7. Transparency
+## 8. Transparency
 
 - Track completed and pending steps. Preserve important decisions across long sessions.
 - Never claim unverified success or conceal errors, failed tests or unintended changes.

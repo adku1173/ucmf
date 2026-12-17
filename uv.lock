@@ -13,7 +13,7 @@ resolution-markers = [
 [[package]]
 name = "acoular"
 version = "26.8"
-source = { git = "https://github.com/acoular/acoular.git?branch=cmf-problem-assembly#c3f193a564fbdba7bc7f0a2f00bd571dcf5eebdd" }
+source = { git = "https://github.com/acoular/acoular.git?branch=cmf-problem-assembly#9289a0378473fed0f64ca2e83addf5ebac842c67" }
 dependencies = [
     { name = "numba" },
     { name = "numpy" },
