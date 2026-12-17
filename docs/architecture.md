@@ -55,11 +55,13 @@ begin callbacks (a requested stop ends the loop), then the step runs, then
   `operator.mics` before they are composed (`make_active_weight`,
   `make_active_propagation_weight`); after masking, `C1.T C1` is not the restricted
   `B1.T B1` (or the congruence with `Br1^H Br1`).
-- Coherence (`ucmf.optim.coherence`): `ISTA.gram_matrix(D)` forms `G = D^T B^T D` from
-  `D.dense_matrix()` and the dense active `B` of the private hook `_gram_weight` (None for
-  ISTA/FISTA, `B[rows, rows]` for SW, `C1.T C1` for LFISTA/R, the congruence for SWR), so that
-  `u = G (x* - z)` for `y = D x*`.
-  The hook holds the same `B` as the proxy chain; `tests/test_coherence.py` checks that both agree.
+- Coherence (`ucmf.optim.coherence`): `ISTA.gram_matrix(D)` forms `G = D^T B^T D` as
+  `(P D)^T (Q D)` from the private hook `_gram_factors` (`P = Q = I` for ISTA/FISTA, `P = B`,
+  `Q = I` for SW/SWR, `P = Q = C1` for LFISTA/R), so that `u = G (x* - z)` for `y = D x*`.
+  `apply_to_columns` applies the active weights to the columns of `D`; no `m x m` weight is
+  formed (matrix-free for SWR/R). `ISTA.gram_diagonal(D)` sums `P D * Q D` over the rows
+  without forming `G`. The hook uses the same active weights as the proxy chain;
+  `tests/test_coherence.py` checks that both agree.
   `gram_matrix` requires unit column norms in `D`. For relative coupling,
   `normalize_diagonal=True` divides each row of `G` by its diagonal entry without changing the
   proxy. `generalized_mutual_coherence(G)` requires a unit diagonal; for raw `G`, use
@@ -123,6 +125,11 @@ train_model: normalize_operator → prepare_data (train, val; equireg) → build
   entries plus `index_train`/`index_val`; `select_problems` picks a batch's entries.
   `batch_sampling='random'` mixes entries (one dictionary per sample), `'per_dictionary'`
   uses one entry per batch (shared operator).
+- `LearnedParams` models: layer `t` starts stage `t` from `gamma`/`theta` of layer `t - 1`
+  (warm start, issue #9). The step size can be absorbed into the weight
+  (`gamma D^T B^T = D^T (gamma B)^T`), so with `gram_rescaling=True` (default) every stage ends
+  with `rescale(diagonal_scale(gram_diagonal(D)))`: Gram scale `c = 1`, one `c` over all bank
+  entries, output unchanged (issue #10).
 - `HermitianVectorization` is a plain object: module buffers would be static CUDA-graph
   inputs, re-recorded for every newly derived CMF operator.
 
