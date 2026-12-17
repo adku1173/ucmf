@@ -105,6 +105,26 @@ def generalized_mutual_coherence(G):
     return mutual_coherence(G)
 
 
+def diagonal_scale(*grams):
+    """Return the scale ``c = (min + max) / 2`` of the diagonal entries of all Gram matrices.
+
+    ``c`` minimizes the diagonal deviation of ``G / c``, see :func:`diagonal_deviation`. A shared
+    weight with several dictionaries (e.g. frequencies) has one ``c`` over all their matrices.
+
+    Parameters
+    ----------
+    *grams : Tensor
+        Gram matrices of shape ``(n, n)`` or ``(B, n, n)``; ``n`` may differ between them.
+
+    Returns
+    -------
+    Tensor
+        Scalar ``c``.
+    """
+    diagonals = torch.cat([G.diagonal(dim1=-2, dim2=-1).flatten() for G in grams])
+    return (diagonals.amin() + diagonals.amax()) / 2
+
+
 def diagonal_deviation(G):
     """Return the diagonal deviation ``eps_d = max_i |G_ii - 1|``.
 

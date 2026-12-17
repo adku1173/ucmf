@@ -1,6 +1,12 @@
 """Mutual coherence and the generalized Gram matrix ``G = D^T B^T D`` of every model (issue #8)."""
 
-from ucmf.optim import diagonal_deviation, generalized_mutual_coherence, gram_matrix, mutual_coherence
+from ucmf.optim import (
+    diagonal_deviation,
+    diagonal_scale,
+    generalized_mutual_coherence,
+    gram_matrix,
+    mutual_coherence,
+)
 from ucmf.optim.operator import CMFDictionary, CMFPropagation, MatrixMult
 from ucmf.optim.utils import residual
 from ucmf.scaling import normalize_operator
@@ -24,6 +30,15 @@ def test_coherence_metrics_of_explicit_gram_matrix():
     batched = torch.stack((G, torch.eye(3)))
     torch.testing.assert_close(mutual_coherence(batched), torch.tensor([0.5, 0.0]))
     torch.testing.assert_close(diagonal_deviation(batched), torch.tensor([0.2, 0.0]))
+
+
+def test_diagonal_scale_spans_all_gram_matrices():
+    G = torch.diag(torch.tensor([2.0, 6.0, 3.0]))
+    torch.testing.assert_close(diagonal_scale(G), torch.tensor(4.0))
+    torch.testing.assert_close(diagonal_deviation(G / diagonal_scale(G)), torch.tensor(0.5))
+    batched = torch.stack((G, 5 * torch.eye(3)))
+    torch.testing.assert_close(diagonal_scale(batched), torch.tensor(4.0))
+    torch.testing.assert_close(diagonal_scale(G, torch.diag(torch.tensor([1.0, 4.0]))), torch.tensor(3.5))
 
 
 def test_generalized_mutual_coherence_of_unit_diagonal_cross_gram_matrix():
