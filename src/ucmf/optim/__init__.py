@@ -18,6 +18,7 @@ from .coherence import (
     mutual_coherence,
 )
 from .compile import compile_unrolled
+from .ir_fista_b import IRFISTAB
 from .ista import FISTA, ISTA
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     'AdaLFISTASWR',
     'FISTA',
     'ISTA',
+    'IRFISTAB',
     'IntermediateOutputCollector',
     'IterationCallback',
     'NA_AdaLFISTA',
