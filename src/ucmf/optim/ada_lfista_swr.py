@@ -18,7 +18,12 @@ solve and continue as ``AdaLFISTASW``.
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_propagation_weight_operator, validate_cmf_operator
+from .weights import (
+    apply_to_columns,
+    make_active_propagation_weight,
+    make_propagation_weight_operator,
+    validate_cmf_operator,
+)
 
 import torch
 from torch import nn
@@ -38,6 +43,16 @@ class _ReducedSingleWeight(FISTA):
         self.r_diag = r_diag
         self.Br_re = nn.Parameter(torch.eye(num_mics))
         self.Br_im = nn.Parameter(torch.zeros(num_mics, num_mics))
+
+    def _gram_factors(self, operator, D):
+        """``(B D, D)`` with the active congruence ``B`` of ``Br``, see ``ISTA._gram_factors``."""
+        validate_cmf_operator(operator, self.num_mics, self.r_diag)
+        return apply_to_columns(make_active_propagation_weight(operator, self.Br_re, self.Br_im), D), D
+
+    def _rescale_weights(self, s):
+        """``G -> G / s``: ``Br / sqrt(s)`` (the congruence is quadratic)."""
+        for weight in (self.Br_re, self.Br_im):
+            weight.div_(s**0.5)
 
     def _prepare_update(self, y, x0, operator):
         """Check CMF coordinates, detach the operator and bind the weighted direction.

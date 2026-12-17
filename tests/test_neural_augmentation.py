@@ -6,7 +6,7 @@ from ucmf.optim.operator import HermitianVectorization
 from ucmf.optim.utils import residual
 from ucmf.scaling import normalize_operator
 
-from cases.models import ModelCases, T, build_model, dense_matrix, perturb_weights, set_constant_step_params
+from cases.models import ModelCases, T, build_model, perturb_weights, set_constant_step_params
 from cases.operators import cmf_matrix
 from cases.problems import BATCH, NUM_MICS, ProblemCases, cmf_problem
 from helpers import r_diag_of
@@ -35,7 +35,7 @@ def test_init_normalizers_uses_first_iteration_features(spec, warm_start):
     start = x0 if warm_start else torch.zeros_like(x0)
     with torch.no_grad():
         _, P, C = spec.dense_weights(model, operator)
-        residual = y - (dense_matrix(operator) @ start.unsqueeze(-1)).squeeze(-1)
+        residual = y - (operator.dense_matrix() @ start.unsqueeze(-1)).squeeze(-1)
         proxy = (P.mT @ (C @ residual.unsqueeze(-1))).squeeze(-1)
     features = torch.stack((residual.abs().sum(1) / y.shape[1], proxy.abs().sum(1)), dim=1)
     torch.testing.assert_close(model.controller.feature_mean, features.mean(0))
@@ -144,7 +144,7 @@ def test_measurement_weight_changes_direction_but_not_features(spec):
 def dense_features(spec, model, operator, y, z):
     """Features ``(||r||_1 / m, ||P.T C r||_1)`` from the dense active weights of ``spec``."""
     _, P, C = spec.dense_weights(model, operator)
-    r = y - (dense_matrix(operator) @ z.unsqueeze(-1)).squeeze(-1)
+    r = y - (operator.dense_matrix() @ z.unsqueeze(-1)).squeeze(-1)
     proxy = (P.mT @ (C @ r.unsqueeze(-1))).squeeze(-1)
     return torch.stack((r.abs().sum(1) / y.shape[1], proxy.abs().sum(1)), dim=1)
 
@@ -198,19 +198,3 @@ def test_fixed_step_parameters_reproduce_learned_model(spec, operator, y, x0):
     expected = learned_spec.solve(learned, y, operator, x0)
     torch.testing.assert_close(spec.solve(model, y, operator, x0), expected, rtol=0, atol=0)
 
-
-@parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='cmf')
-@parametrize_with_cases(SPEC, cases=ModelCases, has_tag='na')
-def test_proxy_feature_is_l1_norm_of_g_times_error(spec, operator, y, x0):
-    """For ``y = D x*``, ``u = ||G (z - x*)||_1`` with ``G = D^T B^T D`` of the active ``B``."""
-    operator, _ = normalize_operator(operator)
-    x_star = x0.abs()
-    z = torch.randn(x0.shape, dtype=x0.dtype, generator=torch.Generator().manual_seed(9))
-    y = operator.forward(x_star).detach()
-    model = perturb_weights(build_model(spec, r_diag_of(operator)))
-    with torch.no_grad():
-        features, _ = features_and_direction(model, operator, y, z)
-        _, P, C = spec.dense_weights(model, operator)
-        G = P.mT @ C @ dense_matrix(operator)
-    expected = (G @ (z - x_star).unsqueeze(-1)).squeeze(-1).abs().sum(1)
-    torch.testing.assert_close(features[:, 1], expected)

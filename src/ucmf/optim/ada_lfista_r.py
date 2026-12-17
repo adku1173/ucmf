@@ -16,7 +16,12 @@ the full-CSM simplification to the congruence with ``Br1^H Br1`` does not hold t
 from .ista import FISTA
 from .learned_params import LearnedParams
 from .neural_augmentation import NeuralAugmentation
-from .weights import make_active_propagation_weight, make_propagation_weight_operator, validate_cmf_operator
+from .weights import (
+    apply_to_columns,
+    make_active_propagation_weight,
+    make_propagation_weight_operator,
+    validate_cmf_operator,
+)
 
 import torch
 from torch import nn
@@ -37,6 +42,19 @@ class _ReducedTwoWeights(FISTA):
         self.Br1_im = nn.Parameter(torch.zeros(num_mics, num_mics))
         self.Br2_re = nn.Parameter(torch.eye(num_mics))
         self.Br2_im = nn.Parameter(torch.zeros(num_mics, num_mics))
+
+    def _gram_factors(self, operator, D):
+        """``(C1 D, C1 D)``, ``C1`` the active congruence of ``Br1``, see ``ISTA._gram_factors``."""
+        validate_cmf_operator(operator, self.num_mics, self.r_diag)
+        C1D = apply_to_columns(make_active_propagation_weight(operator, self.Br1_re, self.Br1_im), D)
+        return C1D, C1D
+
+    def _rescale_weights(self, s):
+        """``G -> G / s`` and ``M -> M / s``: ``Br1 / s^(1/4)``, ``Br2 / sqrt(s)``."""
+        for weight in (self.Br1_re, self.Br1_im):
+            weight.div_(s**0.25)
+        for weight in (self.Br2_re, self.Br2_im):
+            weight.div_(s**0.5)
 
     def _prepare_update(self, y, x0, operator):
         """Check CMF coordinates, detach the operator and bind the two-weight direction.

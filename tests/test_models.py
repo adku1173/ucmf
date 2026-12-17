@@ -4,7 +4,7 @@ from ucmf import FISTA
 from ucmf.optim import IntermediateOutputCollector, IterationCallback
 from ucmf.optim.operator import CMFPropagation, MatrixMult
 
-from cases.models import ModelCases, T, build_model, dense_matrix, perturb_weights, set_constant_step_params
+from cases.models import ModelCases, T, build_model, perturb_weights, set_constant_step_params
 from cases.problems import NUM_MICS, NUM_SOURCES, ProblemCases, cmf_problem
 from helpers import MustNotRun, StopAt, assert_operator_matches, operator_source, r_diag_of, reference_iterates
 
@@ -20,7 +20,7 @@ PROBLEM = 'operator, y, x0'
 def reference(spec, model, operator, y, x0, nonnegative=False, x_shift=0.0):
     """All ``T`` iterates of the independent dense reference for ``model``."""
     return reference_iterates(
-        *spec.dense_weights(model, operator), dense_matrix(operator), y, x0, T,
+        *spec.dense_weights(model, operator), operator.dense_matrix(), y, x0, T,
         spec.step_params(model, y.shape[0]), nonnegative=nonnegative, accelerated=spec.accelerated, x_shift=x_shift,
     )
 
@@ -94,7 +94,7 @@ def test_callbacks_receive_operator_and_measurements(spec, operator, y, x0, reco
         spec.solve(model, y, operator, x0)
     metadata = recorder.end_kwargs[-1]
     assert set(metadata) == {'A', 'y', 'gamma', 'theta'}
-    assert_operator_matches(metadata['A'], dense_matrix(operator), x0, y)
+    assert_operator_matches(metadata['A'], operator.dense_matrix(), x0, y)
     torch.testing.assert_close(metadata['y'], y)
 
 
@@ -321,7 +321,7 @@ def test_invalid_operator_is_rejected_before_callbacks(spec, t):
     with pytest.raises(ValueError, match='operator must have dtype'):
         spec.solve(model, y, CMFPropagation(operator.H.detach().to(torch.complex64)), x0, t=t)
     with pytest.raises(ValueError, match='LinearOperator|CMFDictionary or CMFPropagation'):
-        spec.solve(model, y, dense_matrix(operator), x0, t=t)
+        spec.solve(model, y, operator.dense_matrix(), x0, t=t)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA is not available')

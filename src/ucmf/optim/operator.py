@@ -60,7 +60,7 @@ class LinearOperator:
     """Batched real linear operator ``A: R^n -> R^m`` used by the solvers.
 
     Subclasses set the attributes below and implement :meth:`forward`,
-    :meth:`adjoint`, and :meth:`detached`.
+    :meth:`adjoint`, and :meth:`detached`; :meth:`dense_matrix` where a dense form exists.
 
     Attributes
     ----------
@@ -106,6 +106,17 @@ class LinearOperator:
         -------
         Tensor
             ``A^T r`` of shape ``(B, n)``.
+        """
+        raise NotImplementedError
+
+    def dense_matrix(self):
+        """Return the dense matrix of the active rows.
+
+        Returns
+        -------
+        Tensor
+            Shared ``(m, n)`` or per-problem ``(B, m, n)`` matrix, differentiable in the
+            operator data.
         """
         raise NotImplementedError
 
@@ -163,13 +174,17 @@ class MatrixMult(LinearOperator):
         """Multiply by the matrix, see :meth:`LinearOperator.forward`."""
         if self.matrix.ndim == 2:
             return F.linear(x, self.matrix)
-        return torch.bmm(self.matrix, x.unsqueeze(-1)).squeeze(-1)
+        return (self.matrix @ x.unsqueeze(-1)).squeeze(-1)  # leading batch axes of x broadcast
 
     def adjoint(self, r):
         """Multiply by the transposed matrix, see :meth:`LinearOperator.adjoint`."""
         if self.matrix.ndim == 2:
             return r @ self.matrix
         return torch.bmm(r.unsqueeze(1), self.matrix).squeeze(1)
+
+    def dense_matrix(self):
+        """Return the stored matrix, see :meth:`LinearOperator.dense_matrix`."""
+        return self.matrix
 
     def column_norms(self):
         """Return the L2 norms of the matrix columns.
@@ -512,6 +527,15 @@ class CMFPropagation(LinearOperator):
         csm = torch.complex(real, imag)
         return (self.H.conj() * (csm @ self.H)).real.sum(-2)
 
+    def dense_matrix(self):
+        """Form the dictionary ``hvec(h_j h_j^H)``, see :meth:`LinearOperator.dense_matrix`."""
+        H, hvec = self.H, self.hvec
+        # Form only the packed entries of h_j h_j^H, not the full CSM per source.
+        real = (H[..., hvec.real_i, :] * H[..., hvec.real_j, :].conj()).real
+        imag = (H[..., hvec.imag_i, :] * H[..., hvec.imag_j, :].conj()).imag
+        entries = torch.cat((real, imag), dim=-2)
+        return entries * hvec.row_weights(entries).unsqueeze(-1)
+
     def column_norms(self):
         """Return the column norms ``||hvec(h_j h_j^H)||_2`` without forming the dictionary.
 
@@ -657,12 +681,7 @@ class CMFDictionary(MatrixMult):
         self.H, self.hvec, self.r_diag = propagation.H, propagation.hvec, propagation.r_diag
         self.mics = propagation.mics
         if matrix is None:
-            H, hvec = self.H, self.hvec
-            # Form only the packed entries of h_j h_j^H, not the full CSM per source.
-            real = (H[..., hvec.real_i, :] * H[..., hvec.real_j, :].conj()).real
-            imag = (H[..., hvec.imag_i, :] * H[..., hvec.imag_j, :].conj()).imag
-            entries = torch.cat((real, imag), dim=-2)
-            matrix = entries * hvec.row_weights(entries).unsqueeze(-1)
+            matrix = propagation.dense_matrix()
         rows = propagation.rows if hvec_rows is None else propagation._subset_rows(hvec_rows)
         super().__init__(matrix, rows=rows)
         self.hvec_rows = hvec_rows

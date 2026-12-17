@@ -4,6 +4,7 @@ import pytest
 
 pytest.importorskip('ray')
 
+from ucmf.optim import diagonal_scale  # noqa: E402
 from ucmf.scaling import normalize_operator  # noqa: E402
 from ucmf.train import TrainingResult, incremental, train_model  # noqa: E402
 from ucmf.train.utils import build_model, build_operator, iterate_batches, prepare_data  # noqa: E402
@@ -96,6 +97,42 @@ def test_nonfinite_step_is_rejected_and_restores_the_stage_best(problem, monkeyp
     assert result.history[1]['val_loss'] == result.history[0]['val_loss']
     assert all(torch.isfinite(torch.tensor(entry['val_loss'])) for entry in result.history)
     assert all(torch.isfinite(value).all() for value in result.state_dict.values())
+
+
+def test_new_layer_starts_from_its_predecessor(problem, monkeypatch):
+    """Every step of stage 2 is rejected, so layer 2 keeps its warm start from layer 1."""
+    build_loss = incremental.build_loss
+
+    def faulty_build_loss(config):
+        objective = build_loss(config)
+
+        def faulty(solve, y, q, t, *args):
+            loss = objective(solve, y, q, t, *args)
+            return loss * float('nan') if torch.is_grad_enabled() and t == 2 else loss
+
+        return faulty
+
+    monkeypatch.setattr(incremental, 'build_loss', faulty_build_loss)
+    result = run(problem)
+    assert [entry['rejected_steps'] for entry in result.history] == [0, 0, 0, 1, 1, 1]
+    initial = build_model(make_config(problem[0])).state_dict()
+    for key in ('_gamma', '_theta'):
+        trained = result.state_dict[key]
+        assert trained[0] != initial[key][0]  # layer 1 was trained in stage 1
+        assert trained[1] == trained[0]  # layer 2 starts from layer 1
+    assert result.state_dict['_theta'][2] == initial['_theta'][2]  # later layers: rescaling changes only gamma
+
+
+@pytest.mark.parametrize('gram_rescaling', [True, False])
+def test_gram_rescaling_sets_gram_scale_one(problem, gram_rescaling):
+    settings = {'learning_rate': 0.5, 'gram_rescaling': gram_rescaling}  # large rate: the weight scale drifts
+    config = make_config(problem[0], **settings)
+    model = build_model(config)
+    model.load_state_dict(run(problem, **settings).state_dict)
+    operator, _ = normalize_operator(build_operator(config))
+    with torch.no_grad():
+        scale = diagonal_scale(model.gram_diagonal(operator))
+    assert torch.isclose(scale, torch.tensor(1.0, dtype=torch.float64)) == gram_rescaling
 
 
 def test_batches_are_full_and_without_replacement_per_epoch():

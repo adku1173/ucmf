@@ -12,7 +12,7 @@ from dataclasses import make_dataclass
 from ucmf import FISTA, ISTA, AdaLFISTA, AdaLFISTASW, NA_AdaLFISTA, NA_AdaLFISTASW
 from ucmf.optim import AdaLFISTAR, AdaLFISTASWR, NA_AdaLFISTAR, NA_AdaLFISTASWR
 from ucmf.optim.neural_augmentation import NeuralAugmentation
-from ucmf.optim.operator import CMFDictionary, CMFPropagation, HermitianVectorization
+from ucmf.optim.operator import HermitianVectorization
 from ucmf.optim.utils import softplus_inverse
 
 from cases.problems import NUM_MICS
@@ -100,13 +100,6 @@ def perturb_weights(model):
     return model
 
 
-def dense_matrix(operator):
-    """Dense active rows of the operator, shared ``(m, n)`` or batched ``(B, m, n)``."""
-    if isinstance(operator, CMFPropagation):
-        return CMFDictionary(operator.H, r_diag=operator.r_diag).matrix
-    return operator.matrix
-
-
 def restrict(B, rows):
     """Sub-block ``B[I, I]`` for the active rows ``I`` (shared or per problem)."""
     if rows is None:
@@ -129,32 +122,32 @@ def identity(A):
 
 
 def classical_weights(model, operator):
-    A = dense_matrix(operator)
+    A = operator.dense_matrix()
     return A, A, identity(A)
 
 
 def sw_weights(model, operator):
-    A = dense_matrix(operator)
+    A = operator.dense_matrix()
     W = restrict(model.B, operator.rows) @ A
     return W, W, identity(A)
 
 
 def lfista_weights(model, operator):
-    A = dense_matrix(operator)
+    A = operator.dense_matrix()
     C1 = restrict(model.B1, operator.rows)
     M = restrict(model.B2, operator.rows) @ A
     return M, C1 @ A, C1
 
 
 def swr_weights(model, operator):
-    A = dense_matrix(operator)
+    A = operator.dense_matrix()
     B = congruence_weight(model.Br_re, model.Br_im, model.num_mics, model.r_diag)
     W = restrict(B, operator.rows) @ A
     return W, W, identity(A)
 
 
 def r_weights(model, operator):
-    A = dense_matrix(operator)
+    A = operator.dense_matrix()
     B1 = congruence_weight(model.Br1_re, model.Br1_im, model.num_mics, model.r_diag)
     B2 = congruence_weight(model.Br2_re, model.Br2_im, model.num_mics, model.r_diag)
     C1 = restrict(B1, operator.rows)

@@ -9,6 +9,8 @@ collected in the returned :class:`~ucmf.train.result.TrainingResult`.
 from functools import partial
 from time import perf_counter
 
+from ..optim.coherence import diagonal_scale
+from ..optim.learned_params import LearnedParams
 from ..optim.neural_augmentation import NeuralAugmentation
 from ..scaling import normalize_operator
 from .objectives import build_loss, nmse_loss
@@ -41,7 +43,9 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
     """Train an unfolded solver incrementally over stages ``t = 1..config.stages``.
 
     Stage ``t`` runs ``config.steps_per_stage`` Adam steps at solver depth ``t`` and
-    restores the stage's best state by validation loss (as in FA2026). The model
+    restores the stage's best state by validation loss (as in FA2026). For models with
+    per-iteration step parameters (:class:`~ucmf.optim.learned_params.LearnedParams`),
+    layer ``t`` starts stage ``t`` from the step size and threshold of layer ``t - 1``. The model
     solves with the column-normalized operator ``D = A U^-1``; supervised losses map its
     output back to source strengths, see :mod:`ucmf.scaling`. With
     ``config.data_scaling='equireg'``, measurements and targets are divided per sample
@@ -59,6 +63,14 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
     NA models set their feature normalization once before training, at the zero start on
     all rows, from :data:`NORMALIZER_SAMPLES` random training samples (all if fewer). The
     subset has its own generator seeded by ``config.seed``, so the training batches are unchanged.
+
+    In :class:`~ucmf.optim.learned_params.LearnedParams` models, the step size can be absorbed
+    into the auxiliary weight ``B``: ``gamma_k D^T B^T = D^T (gamma_k B)^T``. Training may thus
+    scale ``B`` instead of learning ``gamma`` (Adam lets this scale drift), and the diagonal of
+    the Gram matrix ``G = D^T B^T D`` deviates from 1. With ``config.gram_rescaling``, these
+    models are therefore rescaled at the end of every stage to Gram scale ``c = 1``, one ``c``
+    over all dictionaries of a bank (see :func:`~ucmf.optim.coherence.diagonal_scale` and
+    ``LearnedParams.rescale``); their output stays unchanged.
 
     A step with a non-finite loss or gradient norm is rejected (as in FA2026): the model
     returns to the stage's best state so far and Adam restarts with fresh moments, the
@@ -109,6 +121,10 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
 
     for stage in range(1, config.stages + 1):
         optimizer = build_optimizer(config, model)
+        if stage > 1 and isinstance(model, LearnedParams):  # warm start: layer `stage` starts from its predecessor
+            with torch.no_grad():
+                for parameter in (model._gamma, model._theta):
+                    parameter[stage - 1] = parameter[stage - 2]
         copy_state(best_state, model)  # fallback if no validation point of this stage is finite
         stage_best_val_loss = float('inf')
         for step in range(1, config.steps_per_stage + 1):
@@ -153,6 +169,10 @@ def train_model(config, *, y_train, y_val, q_train=None, q_val=None, index_train
             ray_report(metrics)
             last = perf_counter()  # bookkeeping counts toward the next train_seconds
         model.load_state_dict(best_state)
+        if config.gram_rescaling and isinstance(model, LearnedParams):
+            with torch.no_grad():
+                model.rescale(diagonal_scale(model.gram_diagonal(operator)))
+            copy_state(best_state, model)  # the returned state
 
     return TrainingResult(
         config=config,

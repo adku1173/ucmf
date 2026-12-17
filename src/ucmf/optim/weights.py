@@ -75,6 +75,15 @@ def make_active_weight(operator, B):
     return MatrixMult(_active_weight(operator, B))
 
 
+def apply_to_columns(weight, matrix):
+    """Apply ``weight`` to every column of a shared ``(m, n)`` or per-problem ``(B, m, n)`` matrix.
+
+    The columns form the leading batch axis of one ``weight.forward``, so a matrix-free weight
+    is not formed.
+    """
+    return weight.forward(matrix.movedim(-1, 0)).movedim(0, -1)
+
+
 def _compose_weight(operator, B_active, weight_mode):
     """``W = B_active @ A``, factored or as the dense product (``'precomputed'``)."""
     if weight_mode == 'precomputed':

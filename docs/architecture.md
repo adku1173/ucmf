@@ -55,6 +55,16 @@ begin callbacks (a requested stop ends the loop), then the step runs, then
   `operator.mics` before they are composed (`make_active_weight`,
   `make_active_propagation_weight`); after masking, `C1.T C1` is not the restricted
   `B1.T B1` (or the congruence with `Br1^H Br1`).
+- Coherence (`ucmf.optim.coherence`): `ISTA.gram_matrix(D)` forms `G = D^T B^T D` from
+  `D.dense_matrix()` and the dense active `B` of the private hook `_gram_weight` (None for
+  ISTA/FISTA, `B[rows, rows]` for SW, `C1.T C1` for LFISTA/R, the congruence for SWR), so that
+  `u = G (x* - z)` for `y = D x*`.
+  The hook holds the same `B` as the proxy chain; `tests/test_coherence.py` checks that both agree.
+  `gram_matrix` requires unit column norms in `D`. For relative coupling,
+  `normalize_diagonal=True` divides each row of `G` by its diagonal entry without changing the
+  proxy. `generalized_mutual_coherence(G)` requires a unit diagonal; for raw `G`, use
+  `mutual_coherence(G)` and
+  `diagonal_deviation(G)` to measure the off-diagonal maximum and diagonal error separately.
 - NA controller features: `(||r||_1 / m, ||u||_1)` (`neural_augmentation_features`), so the error
   feature vanishes for `A z = y` and does not depend on `B2`/`Br2`. With a fixed readout, NA
   models reproduce the corresponding Ada models exactly.

@@ -7,6 +7,7 @@ monitor the iterations and stop them early.
 
 import math
 
+from . import coherence
 from .operator import LinearOperator
 from .utils import (
     default_gamma_from_operator,
@@ -91,6 +92,67 @@ class ISTA(nn.Module):
             ``max(x - thresh, 0)``, not ``max(|x| - thresh, 0)``.
         """
         return F.relu(x - thresh)
+
+    def gram_matrix(self, operator, *, normalize_diagonal=False):
+        """Form the generalized Gram matrix ``G = D^T B^T D`` of this solver for a dictionary.
+
+        ``B`` is the active auxiliary weight of the error proxy ``u = D^T B^T r``: the identity
+        for ISTA/FISTA, ``W`` for SW/SWR and ``W_1^T W_1`` for LFISTA/R, each restricted to
+        the active rows before it is composed. See :mod:`ucmf.optim.coherence`.
+
+        Parameters
+        ----------
+        operator : LinearOperator
+            Dictionary ``D`` with unit-norm columns, shared or per problem.
+        normalize_diagonal : bool, optional
+            Divide each row by its diagonal entry for relative coupling. The default False
+            returns the raw Gram matrix of the error proxy.
+
+        Returns
+        -------
+        Tensor
+            ``G`` of shape ``(n, n)`` or ``(B, n, n)``, differentiable in the model parameters.
+
+        Raises
+        ------
+        ValueError
+            If normalization is requested and a diagonal entry is zero.
+        """
+        D = coherence._dense_dictionary(operator)
+        return coherence._gram(*self._gram_factors(operator, D), normalize_diagonal)
+
+    def gram_diagonal(self, operator):
+        """Diagonal of :meth:`gram_matrix` without forming ``G``.
+
+        With the factors ``G = (P D)^T (Q D)`` of the model (``P = B``, ``Q = I`` for SW/SWR;
+        ``P = Q = W_1`` for LFISTA/R; ``P = Q = I`` for ISTA/FISTA), entry ``i`` is the inner
+        product of the ``i``-th columns,
+
+            G_ii = (P d_i)^T (Q d_i) = sum_r (P D)_ri (Q D)_ri,
+
+        i.e. ``d_i^T B^T d_i`` for SW/SWR, ``||W_1 d_i||^2`` for LFISTA/R and ``||d_i||^2 = 1``
+        for ISTA/FISTA. Only the ``m x n`` matrices ``P D`` and ``Q D`` are formed, not the
+        ``n x n`` matrix ``G``.
+
+        Parameters
+        ----------
+        operator : LinearOperator
+            Dictionary ``D`` with unit-norm columns, shared or per problem.
+
+        Returns
+        -------
+        Tensor
+            ``diag(G)`` of shape ``(n,)`` or ``(B, n)``, differentiable in the model parameters.
+        """
+        left, right = self._gram_factors(operator, coherence._dense_dictionary(operator))
+        return (left * right).sum(-2)
+
+    def _gram_factors(self, operator, D):
+        """Dense ``(P D, Q D)`` with ``G = (P D)^T (Q D)``; ``(D, D)`` for the identity weight.
+
+        The weights act on the columns of ``D``; no ``m x m`` weight is formed.
+        """
+        return D, D
 
     def _prepare_update(self, y, x0, operator):
         """Prepare the inputs and the ingredients of the update direction for one solve.
