@@ -237,13 +237,15 @@ for i, info in sorted(bf._solver_info.items()):
 `import ucmf.acoular` registers such a backend as `'ucmf'`
 ([`src/ucmf/acoular.py`](src/ucmf/acoular.py)). Its `backend_kwargs` are `device`, `precision`
 (`'float64'` or `'float32'`), a warm start `x0`, and early-stopping options of
-`SolutionChangeStopper` (`tol`, `check_every`, ...).
+`SolutionChangeStopper` (`tol`, `check_every`, ...). It also registers `'ucmf_ir_fista_b'`
+(IR-FISTA-B, see above): `n_iter` limits the outer sweeps, the remaining `backend_kwargs`
+(`tol`, `inner_max_iter`, ...) configure `IRFISTAB`, and the initial step is FISTA's default `1 / L`.
 
 **Example:** `uv run python examples/sparse_recovery.py` compares LassoLars with `FISTALassoSolver`
-using the registered `'ucmf'` backend on three sources and writes the source maps to
-`docs/images/three_sources_cmf.png` (CUDA required for the `'ucmf'` backend):
+using the registered `'ucmf'` and `'ucmf_ir_fista_b'` backends on three sources and writes the
+source maps to `docs/images/three_sources_cmf.png` (CUDA required for the `'ucmf'` backend):
 
-![Source maps of three sources solved with LassoLars and FISTA via the ucmf backend](docs/images/three_sources_cmf.png)
+![Source maps of three sources solved with LassoLars, FISTA and IR-FISTA-B via the ucmf backends](docs/images/three_sources_cmf.png)
 
 **Benchmarks:** [PyLops comparison](docs/benchmarks/solvers.md) · [CMF operators](docs/benchmarks/operators.md) · [Training](docs/benchmarks/training.md)
 
