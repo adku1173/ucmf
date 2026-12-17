@@ -44,6 +44,13 @@ class _ReducedTwoWeights(FISTA):
         C1 = make_active_propagation_weight(operator, self.Br1_re, self.Br1_im).dense_matrix()
         return C1.mT @ C1
 
+    def _rescale_weights(self, s):
+        """``G -> G / s`` and ``M -> M / s``: ``Br1 / s^(1/4)``, ``Br2 / sqrt(s)``."""
+        for weight in (self.Br1_re, self.Br1_im):
+            weight.div_(s**0.25)
+        for weight in (self.Br2_re, self.Br2_im):
+            weight.div_(s**0.5)
+
     def _prepare_update(self, y, x0, operator):
         """Check CMF coordinates, detach the operator and bind the two-weight direction.
 

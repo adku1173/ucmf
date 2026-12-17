@@ -44,6 +44,11 @@ class _ReducedSingleWeight(FISTA):
         validate_cmf_operator(operator, self.num_mics, self.r_diag)
         return make_active_propagation_weight(operator, self.Br_re, self.Br_im).dense_matrix()
 
+    def _rescale_weights(self, s):
+        """``G -> G / s``: ``Br / sqrt(s)`` (the congruence is quadratic)."""
+        for weight in (self.Br_re, self.Br_im):
+            weight.div_(s**0.5)
+
     def _prepare_update(self, y, x0, operator):
         """Check CMF coordinates, detach the operator and bind the weighted direction.
 

@@ -95,6 +95,29 @@ def test_initial_generalized_coherence_is_mutual_coherence_for_dense_row_subsets
     assert_initial_gram_matrix_is_dictionary_gram(spec, operator)
 
 
+def assert_rescale_divides_gram_matrix_and_keeps_iterates(spec, operator, y, x0):
+    D, _ = normalize_operator(operator)
+    model = perturb_weights(build_model(spec, r_diag_of(D)))
+    with torch.no_grad():
+        G, x = model.gram_matrix(D), spec.solve(model, y, D, x0)
+        model.rescale(3.7)
+        torch.testing.assert_close(model.gram_matrix(D), G / 3.7)
+        torch.testing.assert_close(spec.solve(model, y, D, x0), x)
+
+
+@parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='cmf')
+@parametrize_with_cases(SPEC, cases=ModelCases, has_tag='learned')
+def test_rescale_divides_gram_matrix_and_keeps_iterates(spec, operator, y, x0):
+    """Retained or removed diagonal, microphone subsets and CV row masks, nonidentity weights."""
+    assert_rescale_divides_gram_matrix_and_keeps_iterates(spec, operator, y, x0)
+
+
+@parametrize_with_cases(PROBLEM, cases=ProblemCases, has_tag='rows')
+@parametrize_with_cases(SPEC, cases=ModelCases, has_tag=('learned', 'dense'))
+def test_rescale_divides_gram_matrix_and_keeps_iterates_for_dense_row_subsets(spec, operator, y, x0):
+    assert_rescale_divides_gram_matrix_and_keeps_iterates(spec, operator, y, x0)
+
+
 def set_weights_from_reduced(model, Wt, r_diag):
     """Weights with the same ``G``, built from the reduced ``Wt`` and ``W1 = C(Wt)``, the dense congruence.
 

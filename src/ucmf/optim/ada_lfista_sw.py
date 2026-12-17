@@ -47,6 +47,10 @@ class _SingleWeight(FISTA):
         """Active ``B``, see ``ISTA.gram_matrix``."""
         return make_active_weight(operator, self.B).dense_matrix()
 
+    def _rescale_weights(self, s):
+        """``G -> G / s``: ``B / s``."""
+        self.B.div_(s)
+
     def _prepare_update(self, y, x0, operator):
         """Detach the operator and bind the weighted update direction for one solve."""
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)

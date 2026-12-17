@@ -78,6 +78,11 @@ class _TwoWeights(FISTA):
         C1 = make_active_weight(operator, self.B1).dense_matrix()
         return C1.mT @ C1
 
+    def _rescale_weights(self, s):
+        """``G -> G / s`` and ``M -> M / s``: ``B1 / sqrt(s)``, ``B2 / s``."""
+        self.B1.div_(s**0.5)
+        self.B2.div_(s)
+
     def _prepare_update(self, y, x0, operator):
         """Detach the operator and bind the two-matrix update direction for one solve."""
         y, x0, operator = self._prepare_operator_inputs(y, x0, operator)

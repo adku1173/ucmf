@@ -10,7 +10,8 @@ from torch import nn
 class LearnedParams:
     """Mixin learning one step size and one threshold per unfolded iteration.
 
-    Combine with a weight base that implements ``_prepare_update``; the mixin
+    Combine with a weight base that implements ``_prepare_update`` and
+    ``_rescale_weights``; the mixin
     owns the step parameters and ``forward``. All arguments are keyword-only.
     The operator must have unit column norms (unchecked precondition), see
     :func:`ucmf.scaling.normalize_operator`.
@@ -50,6 +51,23 @@ class LearnedParams:
     def theta(self):
         """Per-iteration soft-thresholds actually applied (``softplus(_theta)``)."""
         return F.softplus(self._theta)
+
+    def rescale(self, s):
+        """Divide the Gram matrix by ``s`` without changing the iterates (up to rounding).
+
+        The auxiliary weights are scaled so that ``G -> G / s`` (see :meth:`gram_matrix`), the
+        step sizes of all iterations by ``s``; the thresholds stay. The weights are shared by
+        all dictionaries (e.g. frequencies), so one ``s`` scales all their Gram matrices.
+
+        Parameters
+        ----------
+        s : float or Tensor
+            Positive scalar scale.
+        """
+        with torch.no_grad():
+            self._rescale_weights(s)
+            gamma = s * self.gamma
+            self._gamma.copy_(gamma + torch.log(-torch.expm1(-gamma)))  # softplus inverse
 
     def forward(self, y, x0=None, t=1, operator=None, active_iterations=None):
         """Run ``t`` unfolded iterations with a fixed operator and the learned parameters.
